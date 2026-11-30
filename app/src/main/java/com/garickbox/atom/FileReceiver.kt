@@ -47,7 +47,7 @@ object FileReceiver {
         val paused: AtomicBoolean = AtomicBoolean(false),
         val sockets: CopyOnWriteArrayList<Socket> = CopyOnWriteArrayList(),
         @Volatile var lastProgressAt: Long = System.currentTimeMillis(),
-        @Volatile var watchdogStarted: Boolean = false,
+        val watchdogStarted: AtomicBoolean = AtomicBoolean(false),
         val relativePath: String? = null,  // B15
         val generation: AtomicInteger = AtomicInteger(1),  // B112: resume race guard
         val peerId: String = ""  // B113: hijack по peerId (peerName не уникален)
@@ -262,6 +262,9 @@ object FileReceiver {
                 throw IllegalArgumentException("B112-sec: bad tid len")
             }
             val tid = String(readN(dis, tidLen), Charsets.UTF_8)
+            if (!tid.matches(Regex("^[A-Za-z0-9._-]{1,128}$")) || tid.contains("..")) {
+                throw IllegalArgumentException("bad tid format")
+            }
             tidForLog = tid
             // B116: stale TCP — если header.tid != offer.transferId, это retry от старой сессии
             if (tid != offer.transferId) {
@@ -290,17 +293,28 @@ object FileReceiver {
             val end = dis.readLong()
             val threadIdx = dis.readInt()
             val threadCount = dis.readInt()
+            if (totalSize !in 0L..100L * 1024 * 1024 * 1024) {
+                throw IllegalArgumentException("reject totalSize=$totalSize")
+            }
+            if (offer.size >= 0L && totalSize != offer.size) {
+                throw IllegalArgumentException("size mismatch header=$totalSize offer=${offer.size}")
+            }
+            if (offset < 0L || end < offset || end > totalSize) {
+                throw IllegalArgumentException("bad range $offset..$end / $totalSize")
+            }
             // B75#17: cap от malicious peer (threadCount=MAX_INT → вечный session)
             if (threadCount !in 1..8) {
                 InAppLogger.d("FileReceiver", "B75: reject threadCount=" + threadCount)
-                // B101a: throw -> catch releases _isBusy
                 throw IllegalArgumentException("B75: reject threadCount=$threadCount")
+            }
+            if (threadIdx !in 0 until threadCount) {
+                throw IllegalArgumentException("bad threadIdx=$threadIdx/$threadCount")
             }
 
             InAppLogger.d("FileReceiver",
                 "TCP header: tid=${tid.take(8)} thr=$threadIdx/$threadCount range=$offset..$end size=$totalSize")
 
-            val session = activeSessions.getOrPut(tid) {
+            val session = activeSessions.computeIfAbsent(tid) {
                 // B101j-v1: API 28 — пишем сразу в target. API 29+ — staging.
                 var writeFile: File? = null
                 var writeRaf: RandomAccessFile? = null
@@ -358,10 +372,16 @@ object FileReceiver {
                 try {
                     val buf = ByteArray(512 * 1024)
                     while (pos < end) {
-                        if (session.failed.get()) break
+                        if (session.failed.get() || session.paused.get()) break
                         val toRead = minOf(buf.size.toLong(), end - pos).toInt()
                         val read = dis.read(buf, 0, toRead)
-                        if (read < 0) break
+                        if (read < 0) {
+                            if (pos < end && !session.paused.get()) {
+                                InAppLogger.err("FileReceiver", "thread $threadIdx EOF early: pos=$pos expected=$end")
+                                if (myGen == session.generation.get()) session.failed.set(true)
+                            }
+                            break
+                        }
 
                         val bb = ByteBuffer.wrap(buf, 0, read)
                         var written = 0
@@ -437,12 +457,14 @@ object FileReceiver {
                 "handleIncomingSocket error ($phase): $errClass: ${e.message}")
             try { socket.close() } catch (_: Exception) {}
             if (!registered) {
-                // B117: при stale TCP busy принадлежит новой сессии — не сбрасываем
-                if (!staleTcp) {
+                val hasActiveOther = activeSessions.values.any { s ->
+                    !s.failed.get() && !s.paused.get() && s.finished.get() < s.threadCount
+                }
+                if (!staleTcp && !hasActiveOther && activeSessions[offer.transferId] == null) {
                     _isBusy.set(false)
                 } else {
                     InAppLogger.d("FileReceiver",
-                        "B117: stale TCP — keep busy (owned by new transfer)")
+                        "B117: keep busy (stale=$staleTcp other=$hasActiveOther)")
                 }
             } else {
                 val cur = activeSessions[tidForLog]
@@ -499,8 +521,7 @@ object FileReceiver {
 
     private fun startWatchdogOnce(session: ReceiveSession, ctx: Context) {
         // Один watchdog на сессию — не на поток
-        if (session.watchdogStarted) return
-        session.watchdogStarted = true
+        if (!session.watchdogStarted.compareAndSet(false, true)) return
         scope.launch {
             while (true) {
                 delay(30_000)
@@ -608,7 +629,39 @@ object FileReceiver {
             if (session.failed.get()) {
                 InAppLogger.d("FileReceiver",
                     "B123-FixA: cancel during SHA tid=${session.tid.take(8)} — skip Success/UpdatePending")
+                if (session.targetFile != null) session.targetFile.delete() else session.partFile.delete()
                 activeSessions.remove(session.tid)
+                return
+            }
+
+            // Если SHA-256 не сошёлся — не сохраняем битый файл в Downloads и не запускаем APK-update
+            if (!hashOk) {
+                InAppLogger.err("FileReceiver", "B109: SHA-256 mismatch → delete file, do NOT save")
+                if (session.targetFile != null) session.targetFile.delete() else session.partFile.delete()
+                activeSessions.remove(session.tid)
+                TransferHistory.add(ctx, TransferHistory.Record(
+                    id = session.tid,
+                    peerName = session.peerName,
+                    fileName = session.name,
+                    bytes = session.totalSize,
+                    durationMs = 0L,
+                    status = "corrupted",
+                    timestamp = System.currentTimeMillis(),
+                    savedPath = ""
+                ))
+                val curF = AtomController.transferState.value
+                val skipF = when (curF) {
+                    is TransferState.Running -> curF.transferId != session.tid
+                    is TransferState.Idle, is TransferState.Paused,
+                    is TransferState.Success, is TransferState.UpdatePending -> true
+                    else -> false
+                }
+                if (!skipF) {
+                    AtomController.transferState.value = TransferState.Failed(
+                        session.tid, session.peerName, session.name,
+                        "SHA-256 mismatch (файл повреждён)", "", ""
+                    )
+                }
                 return
             }
 

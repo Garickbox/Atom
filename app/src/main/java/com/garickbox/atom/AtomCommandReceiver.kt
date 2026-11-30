@@ -82,6 +82,12 @@ class AtomCommandReceiver : BroadcastReceiver() {
                 InAppLogger.d("AtomCmd", "PING received")
             }
             ACTION_SEND_URI -> {
+                val allowed = BuildConfig.DEBUG || ctx.getSharedPreferences("atom", Context.MODE_PRIVATE)
+                    .getBoolean("allow_external_send_uri", false)
+                if (!allowed) {
+                    InAppLogger.err("AtomCmd", "SEND_URI rejected (disabled in release)")
+                    return
+                }
                 try {
                     val uriStr = intent.getStringExtra("uri") ?: ""
                     if (uriStr.isBlank()) {
@@ -136,9 +142,10 @@ class AtomCommandReceiver : BroadcastReceiver() {
                         put("receiveActive", WidgetReceiveService.isActive)
                     }
                     InAppLogger.d("AtomCmd", "STATUS: " + reply)
-                    // B91: без setPackage — Tasker/Automate ловят через Intent Received
+                    val replyPkg = intent.getStringExtra("reply_package")
                     val out = Intent(ACTION_STATUS_RESULT).apply {
                         putExtra("json", reply.toString())
+                        setPackage(if (!replyPkg.isNullOrBlank()) replyPkg else ctx.packageName)
                     }
                     ctx.sendBroadcast(out)
                 } catch (e: Exception) {
@@ -157,10 +164,11 @@ class AtomCommandReceiver : BroadcastReceiver() {
                         })
                     }
                     InAppLogger.d("AtomCmd", "PEERS: " + peers.size)
-                    // B91: без setPackage
+                    val replyPkg = intent.getStringExtra("reply_package")
                     val out = Intent(ACTION_PEERS_RESULT).apply {
                         putExtra("json", arr.toString())
                         putExtra("count", peers.size)
+                        setPackage(if (!replyPkg.isNullOrBlank()) replyPkg else ctx.packageName)
                     }
                     ctx.sendBroadcast(out)
                 } catch (e: Exception) {
@@ -183,10 +191,11 @@ class AtomCommandReceiver : BroadcastReceiver() {
                         })
                     }
                     InAppLogger.d("AtomCmd", "HISTORY: " + records.size + " (sent " + arr.length() + ")")
-                    // B91: без setPackage
+                    val replyPkg = intent.getStringExtra("reply_package")
                     val out = Intent(ACTION_HISTORY_RESULT).apply {
                         putExtra("json", arr.toString())
                         putExtra("total", records.size)
+                        setPackage(if (!replyPkg.isNullOrBlank()) replyPkg else ctx.packageName)
                     }
                     ctx.sendBroadcast(out)
                 } catch (e: Exception) {

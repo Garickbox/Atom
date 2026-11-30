@@ -88,6 +88,7 @@ class FileReceiverService : Service() {
         @Volatile
         private var instance: FileReceiverService? = null
         private val activeFinalizes = java.util.concurrent.atomic.AtomicInteger(0)
+        fun isFinalizing(): Boolean = activeFinalizes.get() > 0  // B523 axiom#523
 
         fun finalizeStart() { activeFinalizes.incrementAndGet() }
         fun finalizeEnd(ctx: Context) {
@@ -194,11 +195,13 @@ class FileReceiverService : Service() {
         val cancelIntent = Intent(this, FileReceiverService::class.java).apply {
             action = ACTION_CANCEL_RECEIVE
         }
-        val cancelPi = android.app.PendingIntent.getService(
-            this, 3001, cancelIntent,
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or
-                android.app.PendingIntent.FLAG_IMMUTABLE
-        )
+        val cancelFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+            android.app.PendingIntent.FLAG_IMMUTABLE
+        val cancelPi = if (android.os.Build.VERSION.SDK_INT >= 26) {
+            android.app.PendingIntent.getForegroundService(this, 3001, cancelIntent, cancelFlags)
+        } else {
+            android.app.PendingIntent.getService(this, 3001, cancelIntent, cancelFlags)
+        }
 
         return NotificationCompat.Builder(this, NotificationHelper.CHANNEL_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -226,6 +229,9 @@ class FileReceiverService : Service() {
         lastNotifKey = ""
         lastNotifAt = 0L
         try { AtomController.setTransferActive(false) } catch (_: Exception) {}
+        if (!AtomController.nfcFlowActive && !AtomController.transferActive && !FileReceiver.isBusy) {
+            try { AtomController.closeHotspot() } catch (_: Exception) {}
+        }
         // B233 axiom#442: НЕТ P2P cleanup тут! FileReceiverService = FGS per file.
         // onDestroy вызывается после КАЖДОГО файла → forgetAllGroups убьёт P2P
         // → file 2+ ENETUNREACH. P2P cleanup ТОЛЬКО в FileSenderService.onDestroy

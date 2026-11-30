@@ -82,8 +82,8 @@ class AtomWidgetCompactProvider : AppWidgetProvider() {
                     rv.setTextViewText(R.id.status, "$emoji ${state.fileIndex}/${state.fileCount}")
                     rv.setTextViewText(R.id.btn_action, if (state.isReceiver) "✕ Стоп" else "⏸ Пауза")
                     rv.setOnClickPendingIntent(R.id.btn_action,
-                        piService(ctx, if (state.isReceiver) 6101 else 6102,
-                            if (state.isReceiver) TransferNotification.ACTION_CANCEL else TransferNotification.ACTION_PAUSE))
+                        if (state.isReceiver) piReceiverCancel(ctx, 6101)
+                        else piService(ctx, 6102, TransferNotification.ACTION_PAUSE))
                 }
                 is TransferState.Paused -> {
                     rv.setTextViewText(R.id.status, "⏸ Пауза")
@@ -123,6 +123,13 @@ class AtomWidgetCompactProvider : AppWidgetProvider() {
 
         private fun piService(ctx: Context, code: Int, action: String): PendingIntent {
             val i = Intent(ctx, FileSenderService::class.java).apply { this.action = action }
+            return PendingIntent.getForegroundService(ctx, code, i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        private fun piReceiverCancel(ctx: Context, code: Int): PendingIntent {
+            val i = Intent(ctx, FileReceiverService::class.java).apply {
+                action = FileReceiverService.ACTION_CANCEL_RECEIVE
+            }
             return PendingIntent.getForegroundService(ctx, code, i,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }

@@ -111,6 +111,11 @@ class FileSenderService : Service() {
     private var wakeLock: android.os.PowerManager.WakeLock? = null
     private var currentJob: Job? = null
     private var keepAliveJob: Job? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val delayedStopRunnable = Runnable {
+        stopSelf()
+        InAppLogger.d("FileSenderService", "B86 delayed stopSelf after cancel (800ms)")
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -173,6 +178,13 @@ class FileSenderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
+                mainHandler.removeCallbacks(delayedStopRunnable)
+                // B522 axiom#522: multi-tap guard — decline if transfer already running
+                val curState = AtomController.transferState.value
+                if (curState is TransferState.Running && currentJob?.isActive == true) {
+                    InAppLogger.d("FileSenderService", "B522: skip new tap — transfer running (${curState.fileName})")
+                    return START_NOT_STICKY
+                }
                 val peerIp = intent.getStringExtra(EXTRA_PEER_IP) ?: return START_NOT_STICKY
                 val peerId = intent.getStringExtra(EXTRA_PEER_ID) ?: ""
                 val peerName = intent.getStringExtra(EXTRA_PEER_NAME) ?: "?"
@@ -200,73 +212,43 @@ class FileSenderService : Service() {
                 runTransfer(peerIp, peerId, peerName, uris, relativePaths = paths)
             }
             TransferNotification.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(delayedStopRunnable)
                 val curStateBefore = AtomController.transferState.value
                 val cancelInfo = if (curStateBefore is TransferState.Running) {
                     "file=${curStateBefore.fileName} progress=${curStateBefore.bytesSent}/${curStateBefore.bytesTotal}"
                 } else "state=$curStateBefore"
                 try { com.mesh.core.InAppLogger.send("CANCEL by_user") } catch (_: Exception) {}
                 try {
-                    val ci = AtomController.transferState.value
-                    if (ci is TransferState.Running) com.mesh.core.CompactLog.cancel(ci.fileIndex)
+                    if (curStateBefore is TransferState.Running) com.mesh.core.CompactLog.cancel(curStateBefore.fileIndex)
+                } catch (_: Exception) {}
+                try {
+                    val okCount = if (curStateBefore is TransferState.Running) maxOf(0, curStateBefore.fileIndex - 1) else 0
+                    com.mesh.core.CompactLog.sessionEnd(okCount, 1, 0, 0.0)
                 } catch (_: Exception) {}
                 InAppLogger.d("FileSenderService", "cancel requested ($cancelInfo)")
                 keepAliveJob?.cancel()
                 keepAliveJob = null
-                val curState = AtomController.transferState.value
-                if (curState is TransferState.Running) {
-                    // ВАЖНО: синхронный sendPacketBlocking — иначе scope.cancel убьёт пакет
-                    try {
-                        val ip = AtomController.lastPeer?.ip
-                        val node = AtomController.meshNode
-                        if (ip != null && node != null) {
-                            val cancelJson = JSONObject().apply {
-                                put("tid", curState.transferId)
-                            }
-                            val ok = node.sendPacketBlocking(
-                                ip, MeshPacket(PacketType.FILE_CANCEL, cancelJson), 800L
-                            )
-                            InAppLogger.d("FileSenderService",
-                                "FILE_CANCEL ${if (ok) "SENT" else "FAILED"} to $ip")
-                        } else {
-                            InAppLogger.d("FileSenderService",
-                                "cancel: no ip/node (${ip ?: "null"}, ${node ?: "null"})")
-                        }
-                    } catch (e: Exception) {
-                        InAppLogger.d("FileSenderService", "cancel packet error: ${e.message}")
-                    }
-
-                    AtomController.transferState.value = TransferState.Idle
-                } else if (curState is TransferState.Failed ||
-                           curState is TransferState.Paused) {
-                    // B17: cancel на Failed/Paused — просто сбрасываем state в Idle.
-                    // Без этого — «cancel-loop»: тап Отменить на Failed → FGS старт →
-                    // ничего не делает → stopSelf → уведомление остаётся → снова тап → цикл.
-                    InAppLogger.d("FileSenderService",
-                        "cancel: reset ${curState.javaClass.simpleName} → Idle")
-                    AtomController.transferState.value = TransferState.Idle
-                }
-
-                // B20.2: закрыть compact session при cancel
-                try {
-                    val cs = AtomController.transferState.value
-                    val okCount = if (cs is TransferState.Running) cs.fileIndex - 1 else 0
-                    com.mesh.core.CompactLog.sessionEnd(okCount, 1, 0, 0.0)
-                } catch (_: Exception) {}
-
-                // Отменяем корутину
                 currentJob?.cancel()
 
-                // ВАЖНО: НЕ stopSelf сразу — даём 800 мс на реальную отправку пакета
-                // и на то, чтобы приёмник получил его и закрыл socket
-                // B86: cancel notification + state сразу, stopSelf через 300ms
-                try {
-                    TransferNotification.cancel(this, NOTIF_ID)
-                } catch (_: Exception) {}
+                if (curStateBefore is TransferState.Running) {
+                    val ip = lastPeerIp.ifBlank { AtomController.lastPeer?.ip ?: "" }
+                    val node = AtomController.meshNode
+                    val tidToCancel = curStateBefore.transferId
+                    if (ip.isNotBlank() && node != null) {
+                        scope.launch {
+                            try {
+                                val cancelJson = JSONObject().apply { put("tid", tidToCancel) }
+                                val ok = node.sendPacketBlocking(ip, MeshPacket(PacketType.FILE_CANCEL, cancelJson), 700L)
+                                InAppLogger.d("FileSenderService", "FILE_CANCEL ${if (ok) "SENT" else "FAILED"} to $ip")
+                            } catch (e: Exception) {
+                                InAppLogger.d("FileSenderService", "cancel packet error: ${e.message}")
+                            }
+                        }
+                    }
+                }
+                try { TransferNotification.cancel(this, NOTIF_ID) } catch (_: Exception) {}
                 AtomController.transferState.value = TransferState.Idle
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    stopSelf()
-                    InAppLogger.d("FileSenderService", "B86 delayed stopSelf after cancel (300ms)")
-                }, 300L)
+                mainHandler.postDelayed(delayedStopRunnable, 800L)
             }
             TransferNotification.ACTION_PAUSE -> {
                 val cur = AtomController.transferState.value
@@ -294,13 +276,16 @@ class FileSenderService : Service() {
                     pausedOffset, cur.bytesTotal, cur.fileIndex, cur.fileCount
                 )
 
-                // Синхронно сообщить receiver — теперь уже в Paused state
-                try {
-                    val cancelJson = JSONObject().apply { put("tid", cur.transferId) }
-                    AtomController.meshNode?.sendPacketBlocking(
-                        lastPeerIp, MeshPacket(PacketType.FILE_PAUSE, cancelJson), 300L
-                    )
-                } catch (_: Exception) {}
+                val pauseIp = lastPeerIp.ifBlank { AtomController.lastPeer?.ip ?: "" }
+                val pauseTid = cur.transferId
+                scope.launch {
+                    try {
+                        val pauseJson = JSONObject().apply { put("tid", pauseTid) }
+                        AtomController.meshNode?.sendPacketBlocking(
+                            pauseIp, MeshPacket(PacketType.FILE_PAUSE, pauseJson), 800L
+                        )
+                    } catch (_: Exception) {}
+                }
 
                 try { com.mesh.core.CompactLog.pause(cur.fileIndex) } catch (_: Exception) {}
                 InAppLogger.d("FileSenderService",
@@ -309,6 +294,8 @@ class FileSenderService : Service() {
                 currentJob?.cancel()
                 keepAliveJob?.cancel()
                 keepAliveJob = null
+                PowerLocks.releaseWifi(wifiLock); wifiLock = null
+                PowerLocks.release(wakeLock); wakeLock = null
                 TransferNotification.update(this, NOTIF_ID,
                     TransferNotification.buildPaused(
                         this, cur.transferId, cur.peerName, cur.fileName,
@@ -316,6 +303,9 @@ class FileSenderService : Service() {
                     ))
             }
             TransferNotification.ACTION_RESUME -> {
+                mainHandler.removeCallbacks(delayedStopRunnable)
+                if (wifiLock == null) wifiLock = PowerLocks.acquireWifi(this, "atom-send-wifi")
+                if (wakeLock == null) wakeLock = PowerLocks.acquireWake(this, "atom-send-wake")
                 if (pausedRemainingUris.isEmpty()) {
                     InAppLogger.d("FileSenderService", "resume: no paused data")
                     stopSelf()
@@ -393,8 +383,12 @@ class FileSenderService : Service() {
             }
 
             try { com.mesh.core.InAppLogger.send("START files=" + uris.size + " peer=" + peerName + "@" + peerIp) } catch (_: Exception) {}
-            // Probe — только в лог, не блокирует
-            val alive = node.probePeer(peerIp, 2000)
+            // B521 axiom#521: WNS onAvailable != route ready — retry probe with backoff
+            var alive = false
+            for ((i, t) in listOf(1000L, 2000L, 4000L).withIndex()) {
+                if (node.probePeer(peerIp, t)) { alive = true; break }
+                if (i < 2) kotlinx.coroutines.delay(500L)
+            }
             if (!alive) {
                 InAppLogger.err("FileSenderService", "B201: probe FAIL $peerIp - abort (no 45s retry)")
                 AtomController.transferState.value = TransferState.Failed(
@@ -734,10 +728,11 @@ class FileSenderService : Service() {
         // stale socket в backlog → первый connect падает через 20ms.
         // Файлы 2-N проходят сразу (receiver уже "прогрет").
         var finalTid = transferId
+        var currentResumeOffset = acceptedOffset
         var lastErr: String? = null
         for (sendAttempt in 1..3) {
             try {
-                val mtRes = sendMultiThread(node, peerIp, uri, name, size, finalTid, peerName, contentHash, threadCount, fileIndex, fileCount, acceptedOffset)
+                val mtRes = sendMultiThread(node, peerIp, uri, name, size, finalTid, peerName, contentHash, threadCount, fileIndex, fileCount, currentResumeOffset)
                 if (mtRes == -2L) return -2L
                 return mtRes
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -774,9 +769,10 @@ class FileSenderService : Service() {
                     put("size", size)
                     put("peer_id", AtomController.myId)
                     put("peer_name", AtomController.myName)
-                    // B116: retry должен сохранять resume_offset + relative_path
-                    put("resume_offset", acceptedOffset)
+                    put("resume_offset", currentResumeOffset)
                     put("relative_path", relativePath ?: "")
+                    put("file_index", fileIndex)
+                    put("file_count", fileCount)
                 }
                 var retryAccepted = false
                 for (offerAttempt in 1..10) {
@@ -790,7 +786,11 @@ class FileSenderService : Service() {
                     } catch (_: Exception) { null } finally {
                         pendingAccepts.remove(finalTid, d)
                     }
-                    if (r != null && r.isSuccess) { retryAccepted = true; break }
+                    if (r != null && r.isSuccess) {
+                        currentResumeOffset = r.getOrNull() ?: 0L
+                        retryAccepted = true
+                        break
+                    }
                     if (r != null && !r.isSuccess) {
                         val reason = (r.exceptionOrNull() as? DeclineException)?.reason
                         if (reason != "busy") break
@@ -869,6 +869,11 @@ class FileSenderService : Service() {
                     for (retry in 1..5) {
                         try {
                             socket = node.openTcpTo(peerIp, 5000)
+                            // B525 axiom#525: sender-side symmetry with B225 (receiver) — 64KB default → 8MB
+                            socket.sendBufferSize = 8 * 1024 * 1024
+                            socket.receiveBufferSize = 8 * 1024 * 1024
+                            socket.tcpNoDelay = true
+                            socket.keepAlive = true
                             val tcpMs = System.currentTimeMillis() - tcpStart
                             InAppLogger.d("FileSenderService",
                                 "tcp connect OK (thread $i, attempt $retry, ${tcpMs}ms)")
@@ -903,24 +908,22 @@ class FileSenderService : Service() {
                     // Данные
                     var pos = start
                     val isFileScheme = uri.scheme == "file"
-                    val contentIns: java.io.InputStream? = if (isFileScheme) {
+                    val contentIns: java.io.FileInputStream? = if (isFileScheme) {
                         val f = java.io.File(uri.path ?: "")
                         if (f.exists()) java.io.FileInputStream(f) else null
                     } else null
                     if (isFileScheme) {
                         if (contentIns == null) throw java.io.FileNotFoundException("B186: file:// not found $uri")
                         contentIns.use { ins ->
-                            var localPos = start
-                            val skip = ins.skip(start)
-                            InAppLogger.d("FileSenderService", "B186: file skip=$skip expected=$start")
+                            ins.channel.position(start)
                             val buf = ByteArray(512 * 1024)
-                            while (localPos < end && currentCoroutineContext().isActive) {
+                            while (pos < end && currentCoroutineContext().isActive) {
                                 if (failed.get() || skipRequested) break
-                                val toRead = minOf(buf.size.toLong(), end - localPos).toInt()
+                                val toRead = minOf(buf.size.toLong(), end - pos).toInt()
                                 val read = ins.read(buf, 0, toRead)
                                 if (read < 0) break
                                 dos.write(buf, 0, read)
-                                localPos += read
+                                pos += read
                                 val total = progress.addAndGet(read.toLong())
                                 val displayTotal = resumeOffset + total
                                 currentProgressBytes.set(displayTotal)
@@ -1088,7 +1091,7 @@ private fun displayName(uri: Uri): String? {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c: Cursor ->
                 if (c.moveToFirst()) {
                     val name = c.getString(0)
-                    if (!name.isNullOrBlank() && name.contains(".")) return name
+                    if (!name.isNullOrBlank()) return name
                 }
             }
         } catch (_: Exception) {}
@@ -1097,7 +1100,7 @@ private fun displayName(uri: Uri): String? {
             contentResolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c: Cursor ->
                 if (c.moveToFirst()) {
                     val name = c.getString(0)
-                    if (!name.isNullOrBlank() && name.contains(".")) return name
+                    if (!name.isNullOrBlank()) return name
                 }
             }
         } catch (_: Exception) {}
@@ -1143,32 +1146,27 @@ private fun displayName(uri: Uri): String? {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         try { TransferNotification.cancel(this, NOTIF_ID) } catch (_: Exception) {}
         // B112: снимаем счётчик ДО проверки — иначе transferActive видит сам себя
         try { AtomController.setTransferActive(false) } catch (_: Exception) {}
-        // B238 axiom#473: bind(null) + recreateUdp ДО forgetAllGroups
-        // (было: forgetAllGroups → UDP на dead p2p0 → 100-500ms ENETUNREACH после transfer)
-        try {
-            val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-            cm?.bindProcessToNetwork(null)
-        } catch (_: Exception) {}
-        try { AtomController.meshNode?.recreateUdpSocket() } catch (_: Exception) {}
-        // B173b: явный teardown P2P после transfer
-        try { AtomController.wifiDirect?.forgetAllGroups() } catch (_: Exception) {}
-        try {
-            val wm = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-            wm?.reconnect()
-        } catch (_: Exception) {}
-        // B194: resume continuousDiscover только когда P2P свободен (axiom#225)
+        if (!AtomController.transferActive && !FileReceiver.isBusy) {
+            try {
+                val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                cm?.bindProcessToNetwork(null)
+            } catch (_: Exception) {}
+            try { AtomController.meshNode?.recreateUdpSocket() } catch (_: Exception) {}
+            try { AtomController.wifiDirect?.forgetAllGroups() } catch (_: Exception) {}
+            try {
+                val wm = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                wm?.reconnect()
+            } catch (_: Exception) {}
+            try { QrScanActivity.unbind() } catch (_: Exception) {}
+            InAppLogger.d("FileSenderService", "B112: network/P2P cleanup (idle)")
+        } else {
+            InAppLogger.d("FileSenderService", "B112: skip network cleanup (other transfer active)")
+        }
         try { AtomController.resumeContinuousIfIdle() } catch (_: Exception) {}
-        try {
-            if (!AtomController.transferActive) {
-                QrScanActivity.unbind()
-                InAppLogger.d("FileSenderService", "B112: unbind (no active transfer)")
-            } else {
-                InAppLogger.d("FileSenderService", "B112: skip unbind (transfer active)")
-            }
-        } catch (_: Exception) {}
         // B75#22: nulling callbacks — следующий onCreate переустановит
         try {
             AtomController.meshNode?.onFileAccept = null

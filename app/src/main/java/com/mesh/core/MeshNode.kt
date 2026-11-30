@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -97,6 +98,7 @@ class MeshNode(private val ctx: Context) {
 
     fun stop() {
         isRunning = false
+        try { recreateTcpJob?.cancel() } catch (_: Exception) {}
         try { udpSocket?.close() } catch (_: Exception) {}
         try { tcpServer?.close() } catch (_: Exception) {}
         scope.cancel()
@@ -109,17 +111,20 @@ class MeshNode(private val ctx: Context) {
     /** B30: пересоздать UDP-сокет под текущую process-network.
      *  После bindProcessToNetwork старый сокет остаётся на своей Network —
      *  Android 10+ не переносит открытые сокеты в новую default-сеть. */
+    @Volatile private var recreateTcpJob: Job? = null
+
     @Synchronized
     fun recreateTcpServer() {
-        // B239 axiom#475: НЕ Thread.sleep на caller-thread (main → ANR 200ms).
-        // Close old СРАЗУ (освободит порт синхронно), async bind через 200ms в scope.
+        if (!isRunning) return
         try {
+            recreateTcpJob?.cancel()
             val old = tcpServer
             tcpServer = null
             try { old?.close() } catch (_: Exception) {}
-            scope.launch {
+            recreateTcpJob = scope.launch {
                 try {
-                    kotlinx.coroutines.delay(200)  // дать OS освободить порт
+                    kotlinx.coroutines.delay(200)
+                    if (!isRunning) return@launch
                     val fresh = ServerSocket().apply {
                         reuseAddress = true
                         bind(InetSocketAddress(PORT))
@@ -127,7 +132,7 @@ class MeshNode(private val ctx: Context) {
                     tcpServer = fresh
                     InAppLogger.nfc("MeshNode", "B239: tcp server recreated (port ${PORT})")
                 } catch (e: Exception) {
-                    InAppLogger.err("MeshNode", "B239 recreateTcpServer async: ${e.message}")
+                    if (isRunning) InAppLogger.err("MeshNode", "B239 recreateTcpServer async: ${e.message}")
                 }
             }
         } catch (e: Exception) {
@@ -177,8 +182,12 @@ class MeshNode(private val ctx: Context) {
 
     private suspend fun tcpLoop() {
         while (isRunning) {
+            val server = tcpServer
+            if (server == null || server.isClosed) {
+                kotlinx.coroutines.delay(50)
+                continue
+            }
             try {
-                val server = tcpServer ?: break
                 val client = server.accept()
                 val handler = onIncomingTcp
                 if (handler != null) {
@@ -187,7 +196,10 @@ class MeshNode(private val ctx: Context) {
                     try { client.close() } catch (_: Exception) {}
                 }
             } catch (e: Exception) {
-                if (isRunning) InAppLogger.d("MeshNode", "tcp accept: ${e.message}")
+                if (isRunning) {
+                    InAppLogger.d("MeshNode", "tcp accept: ${e.message}")
+                    kotlinx.coroutines.delay(50)
+                }
             }
         }
     }

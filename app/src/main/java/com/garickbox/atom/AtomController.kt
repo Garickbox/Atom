@@ -40,7 +40,13 @@ object AtomController {
     @Volatile var appForeground: Boolean = false
     @Volatile var currentP2pFrequencyHz: Int = 0  // B121: 0=unknown, 2412/5180 MHz после connect
     @Volatile var nfcFlowActive: Boolean = false   // B188: NFC-flow → skip continuousDiscover (axiom#212)
+    @Volatile var hotspotReservation: android.net.wifi.WifiManager.LocalOnlyHotspotReservation? = null
     var onKnownPeersUpdated: ((List<KnownP2pPeer>) -> Unit)? = null
+
+    fun closeHotspot() {
+        try { hotspotReservation?.close() } catch (_: Exception) {}
+        hotspotReservation = null
+    }
 
     val meshNode: MeshNode? get() = _meshNode
 
@@ -165,6 +171,11 @@ object AtomController {
                         }
                         com.mesh.core.InAppLogger.state(label)
                     } catch (_: Exception) {}
+                    if (st is TransferState.Success && PlaylistManager.pendingClearOnSuccess) {
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            PlaylistManager.clear()
+                        }
+                    }
                     try { AtomWidgetCompactProvider.refresh(ctx.applicationContext) } catch (_: Exception) {}
                     try { AtomQSTile.requestUpdate(ctx.applicationContext) } catch (_: Exception) {}
                 }
@@ -359,8 +370,9 @@ object AtomController {
     val transferActive: Boolean get() = _transferActive.get() > 0
 
     fun setTransferActive(active: Boolean) {
-        val v = if (active) _transferActive.incrementAndGet() else _transferActive.decrementAndGet()
-        if (v < 0) _transferActive.set(0)
+        // B478 axiom#478: atomic decrement with clamp — no unconditional set(0) race
+        if (active) _transferActive.incrementAndGet()
+        else _transferActive.updateAndGet { if (it > 0) it - 1 else 0 }
         // B141: discoverPeers на HyperOS/MIUI рубит wlan0 на 5-10 сек → UDP ENETUNREACH → FILE_OFFER timeout.
         // Паузим background P2P discover пока идёт transfer (sender или receiver).
         try { wifiDirect?.suppressDiscover = _transferActive.get() > 0 } catch (_: Exception) {}

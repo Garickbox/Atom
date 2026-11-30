@@ -31,6 +31,8 @@ class NfcReaderActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private var nfcAdapter: NfcAdapter? = null
     private var boundCm: ConnectivityManager? = null
+    private var wnsPendingCb: ConnectivityManager.NetworkCallback? = null
+    private var wnsPendingCm: ConnectivityManager? = null
     private val handler = Handler(Looper.getMainLooper())
     private var currentPeer: Peer? = null
     private var currentHandover: NfcHandover? = null
@@ -103,6 +105,16 @@ class NfcReaderActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         try { nfcAdapter?.disableReaderMode(this) } catch (_: Exception) {}
+        handler.removeCallbacksAndMessages(null)  // B515: prevent stale postDelayed on destroyed activity
+        if (!afterConnectedCalled && !AtomController.transferActive) {
+            val prevCb = wnsPendingCb
+            val prevCm = wnsPendingCm
+            wnsPendingCb = null
+            wnsPendingCm = null
+            if (prevCb != null && prevCm != null) {
+                try { prevCm.unregisterNetworkCallback(prevCb) } catch (_: Exception) {}
+            }
+        }
         // B224 axiom#368: НЕ сбрасывать WNS здесь — FileSender живёт после finish()
         // bind(null) + recreateUdp → UDP на wlan0 → ENETUNREACH для FILE_OFFER.
         // WNS cleanup: FileSenderService.onDestroy (после transferActive=false).
@@ -110,7 +122,7 @@ class NfcReaderActivity : AppCompatActivity() {
 
     private fun onTag(tag: Tag) {
         runOnUiThread { statusText.text = "Метка: ${tag.techList.size} tech" }
-        handler.post { processTag(tag) }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { processTag(tag) }
     }
 
     private fun processTag(tag: Tag) {
@@ -182,7 +194,7 @@ class NfcReaderActivity : AppCompatActivity() {
             val data = NfcHandover.parse(uri.toString())
             if (data == null) { runOnUiThread { statusText.text = "Не Atom: $uri" }; return }
             runOnUiThread { statusText.text = "→ ${data.ssid}..." }
-            connectWifi(data)
+            handler.post { connectWifi(data) }
         } catch (e: Exception) {
             InAppLogger.nfc("NfcReader:ERR", "processTag: ${e.message}")
             runOnUiThread { statusText.text = "Ошибка: ${e.message}" }
@@ -195,18 +207,18 @@ class NfcReaderActivity : AppCompatActivity() {
         runOnUiThread { statusText.text = "Подключаюсь к Wi-Fi…" }
         if (Build.VERSION.SDK_INT < 29) { fallbackWifiConnect(data); return }
         var attempt = 0
-        var pendingCb: ConnectivityManager.NetworkCallback? = null
-        var pendingCm: ConnectivityManager? = null
         fun tryWns() {
             if (isFinishing || isDestroyed) return
             attempt++
             try {
                 // B197 axiom#241: unregister previous NetworkCallback before retry
-                if (pendingCb != null && pendingCm != null) {
-                    try { pendingCm!!.unregisterNetworkCallback(pendingCb!!) } catch (_: Exception) {}
+                val prevCb = wnsPendingCb
+                val prevCm = wnsPendingCm
+                wnsPendingCb = null; wnsPendingCm = null
+                if (prevCb != null && prevCm != null) {
+                    try { prevCm.unregisterNetworkCallback(prevCb) } catch (_: Exception) {}
                     InAppLogger.nfc("NfcReader", "B197: unregister prev cb (attempt $attempt)")
                 }
-                pendingCb = null; pendingCm = null
                 val spec = WifiNetworkSpecifier.Builder()
                     .setSsid(data.ssid)
                     .setWpa2Passphrase(data.passphrase)
@@ -245,8 +257,8 @@ class NfcReaderActivity : AppCompatActivity() {
                         }
                     }
                 }
-                pendingCb = cb
-                pendingCm = cm
+                wnsPendingCb = cb
+                wnsPendingCm = cm
                 cm.requestNetwork(req, cb, 20000)
             } catch (e: Exception) {
                 InAppLogger.err("NfcReader", "B192: setup ${e.message}")

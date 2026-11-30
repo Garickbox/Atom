@@ -101,6 +101,7 @@ class WidgetReceiveService : Service() {
             }
             ACTION_STOP -> {
                 InAppLogger.d("WidgetReceive", "manual stop from notification")
+                try { startForeground(NOTIF_ID, buildNotif()) } catch (_: Exception) {}
                 stopSelf()
             }
         }
@@ -165,11 +166,13 @@ class WidgetReceiveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun buildNotif(): Notification {
-        val stopPi = PendingIntent.getService(
-            this, 7002,
-            Intent(this, WidgetReceiveService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val stopIntent = Intent(this, WidgetReceiveService::class.java).apply { action = ACTION_STOP }
+        val stopFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val stopPi = if (android.os.Build.VERSION.SDK_INT >= 26) {
+            PendingIntent.getForegroundService(this, 7002, stopIntent, stopFlags)
+        } else {
+            PendingIntent.getService(this, 7002, stopIntent, stopFlags)
+        }
         return NotificationCompat.Builder(this, NotificationHelper.CHANNEL_WIDGET)
             .setSmallIcon(R.drawable.ic_notification_receive)
             .setContentTitle(EMOJI_RECV + " Атом принимает")

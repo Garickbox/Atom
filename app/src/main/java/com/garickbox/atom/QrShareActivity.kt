@@ -20,7 +20,6 @@ class QrShareActivity : AppCompatActivity() {
     private var groupCreated = false
     private var hotspotRetryCount = 0
     private var usingHotspot = false
-    private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
 
     private lateinit var qrImage: ImageView
     private lateinit var statusText: TextView
@@ -37,6 +36,7 @@ class QrShareActivity : AppCompatActivity() {
             InAppLogger.nfc("QrServer", "B188: onCreate stopContinuousDiscover (receiver)")
         } catch (_: Exception) {}
         // B166a: каждое открытие QrShare — с чистого P2P
+        try { AtomController.closeHotspot() } catch (_: Exception) {}
         try { AtomController.wifiDirect?.forgetAllGroups() } catch (_: Exception) {}
         // B102b: TV — снять portrait lock + overscan 48/27dp
         if (!TvHelper.isTv(this)) {
@@ -239,7 +239,7 @@ class QrShareActivity : AppCompatActivity() {
         try {
             wm.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-                    hotspotReservation = reservation
+                    AtomController.hotspotReservation = reservation
                     val conf: WifiConfiguration = reservation.wifiConfiguration
                         ?: run {
                             statusText.text = "Ошибка: wifiConfiguration null"
@@ -346,7 +346,9 @@ class QrShareActivity : AppCompatActivity() {
         super.onDestroy()
         try { NfcHceService.clear() } catch (_: Exception) {}
         handler.removeCallbacksAndMessages(null)
-        try { hotspotReservation?.close() } catch (_: Exception) {}
+        if (!AtomController.transferActive && !FileReceiver.isBusy) {
+            try { AtomController.closeHotspot() } catch (_: Exception) {}
+        }
         // B194: НЕ resume — FileReceiverService ещё использует P2P (axiom#225)
         try {
             AtomController.nfcFlowActive = false

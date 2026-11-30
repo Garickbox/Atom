@@ -30,8 +30,8 @@ object TestApi {
         running = true
         scope.launch {
             try {
-                server = ServerSocket(PORT)
-                InAppLogger.d("TestApi", "listening 0.0.0.0:" + PORT)
+                server = ServerSocket(PORT, 50, java.net.InetAddress.getByName("127.0.0.1"))
+                InAppLogger.d("TestApi", "listening 127.0.0.1:" + PORT)
                 val pool = Executors.newFixedThreadPool(8)
                 while (running) {
                     val client = try { server?.accept() } catch (_: Exception) { break } ?: break

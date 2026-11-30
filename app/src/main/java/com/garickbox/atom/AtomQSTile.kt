@@ -52,13 +52,23 @@ class AtomQSTile : TileService() {
         // B17: click → pause (если Running) или resume (если Paused)
         val ts = AtomController.transferState.value
         if (ts is TransferState.Running) {
-            InAppLogger.d("AtomQSTile", "click → pause")
-            try {
-                val i = Intent(this, FileSenderService::class.java).apply {
-                    action = TransferNotification.ACTION_PAUSE
-                }
-                ContextCompat.startForegroundService(this, i)
-            } catch (_: Exception) {}
+            if (ts.isReceiver) {
+                InAppLogger.d("AtomQSTile", "click → cancel receive")
+                try {
+                    val i = Intent(this, FileReceiverService::class.java).apply {
+                        action = FileReceiverService.ACTION_CANCEL_RECEIVE
+                    }
+                    ContextCompat.startForegroundService(this, i)
+                } catch (_: Exception) {}
+            } else {
+                InAppLogger.d("AtomQSTile", "click → pause")
+                try {
+                    val i = Intent(this, FileSenderService::class.java).apply {
+                        action = TransferNotification.ACTION_PAUSE
+                    }
+                    ContextCompat.startForegroundService(this, i)
+                } catch (_: Exception) {}
+            }
             handler.postDelayed({ updateTile() }, 500L)
             return
         }

@@ -30,7 +30,16 @@ class QrScanActivity : AppCompatActivity() {
         const val EXTRA_PENDING_ACTION_SHEET = "pending_action_sheet"
         var boundCm: ConnectivityManager? = null
         var boundNetwork: Network? = null
+        var activeCb: ConnectivityManager.NetworkCallback? = null
+        var activeCm: ConnectivityManager? = null
         fun unbind() {
+            val prevCb = activeCb
+            val prevCm = activeCm
+            activeCb = null
+            activeCm = null
+            if (prevCb != null && prevCm != null) {
+                try { prevCm.unregisterNetworkCallback(prevCb) } catch (_: Exception) {}
+            }
             try { boundCm?.bindProcessToNetwork(null) } catch (_: Exception) {}
             boundCm = null
             boundNetwork = null
@@ -46,6 +55,7 @@ class QrScanActivity : AppCompatActivity() {
     private var pendingRelativePaths: List<String?> = emptyList()  // B113
     private val handler = Handler(Looper.getMainLooper())
     private var wnsAttempt: Int = 0  // B239 axiom#476
+    @Volatile private var transferStarted: Boolean = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -169,7 +179,12 @@ class QrScanActivity : AppCompatActivity() {
                     .setNetworkSpecifier(spec)
                     .build()
                 val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-                cm.requestNetwork(req, object : ConnectivityManager.NetworkCallback() {
+                val prevCb = activeCb
+                val prevCm = activeCm
+                if (prevCb != null && prevCm != null) {
+                    try { prevCm.unregisterNetworkCallback(prevCb) } catch (_: Exception) {}
+                }
+                val cb = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
                         InAppLogger.d("QrScan", "wifi connected, bindProcessToNetwork($network)")
                         try {
@@ -187,6 +202,7 @@ class QrScanActivity : AppCompatActivity() {
                     }
                     override fun onUnavailable() {
                         handler.post {
+                            if (isFinishing || isDestroyed) return@post
                             // B239 axiom#476: retry до 3 попыток (axiom#228 WNS race)
                             wnsAttempt++
                             if (wnsAttempt < 3) {
@@ -198,7 +214,10 @@ class QrScanActivity : AppCompatActivity() {
                             }
                         }
                     }
-                }, 20000)
+                }
+                activeCb = cb
+                activeCm = cm
+                cm.requestNetwork(req, cb, 20000)
             } catch (e: Exception) {
                 InAppLogger.d("QrScan", "specifier error: ${e.message}")
                 statusText.text = "Ошибка: ${e.message}"
@@ -291,6 +310,7 @@ class QrScanActivity : AppCompatActivity() {
 
     private fun sendPickedUris(uris: List<Uri>) {
         val peer = currentConnectedPeer ?: run { finish(); return }
+        transferStarted = true
         try { FileSenderService.startTransfer(this, peer, uris, emptyList()) } catch (e: Exception) { InAppLogger.err("QrScan", "send: ${e.message}") }
         MainActivity.returnToMain(this)
         finish()
@@ -298,6 +318,7 @@ class QrScanActivity : AppCompatActivity() {
 
     private fun sendPickedUrisWithPaths(files: List<Pair<Uri, String>>) {
         val peer = currentConnectedPeer ?: run { finish(); return }
+        transferStarted = true
         try { FileSenderService.startTransfer(this, peer, files.map { it.first }, files.map { it.second }) } catch (e: Exception) { InAppLogger.err("QrScan", "send folder: ${e.message}") }
         MainActivity.returnToMain(this)
         finish()
@@ -353,6 +374,7 @@ class QrScanActivity : AppCompatActivity() {
                 ?: Peer(id = "qr", name = "QR", ip = targetIp)
             currentConnectedPeer = peer
             if (pendingUris.isNotEmpty()) {
+                transferStarted = true
                 FileSenderService.startTransfer(this, peer, pendingUris, pendingRelativePaths)
                 MainActivity.returnToMain(this)
                 finish()
@@ -363,6 +385,14 @@ class QrScanActivity : AppCompatActivity() {
                 finish()
             }
         }, 2500L)
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (!transferStarted && !AtomController.transferActive && (boundCm != null || activeCb != null)) {
+            unbind()
+        }
+        super.onDestroy()
     }
 }
 

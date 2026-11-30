@@ -18,6 +18,15 @@ object TransferNotification {
     const val EXTRA_FILE_NAME = "file_name"
 
     /** B209: safe version для lockscreen (без имён файлов) */
+    private fun fgServicePi(ctx: Context, reqCode: Int, intent: Intent): PendingIntent {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (android.os.Build.VERSION.SDK_INT >= 26) {
+            PendingIntent.getForegroundService(ctx, reqCode, intent, flags)
+        } else {
+            PendingIntent.getService(ctx, reqCode, intent, flags)
+        }
+    }
+
     private fun buildSafeNotif(ctx: Context, title: String): Notification =
         NotificationCompat.Builder(ctx, NotificationHelper.CHANNEL_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
@@ -42,26 +51,17 @@ object TransferNotification {
             action = ACTION_CANCEL
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val cancelPi = PendingIntent.getService(
-            ctx, transferId.hashCode(), cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val cancelPi = fgServicePi(ctx, transferId.hashCode(), cancelIntent)
         val pauseIntent = Intent(ctx, FileSenderService::class.java).apply {
             action = ACTION_PAUSE
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val pausePi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 3, pauseIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pausePi = fgServicePi(ctx, transferId.hashCode() + 3, pauseIntent)
         val skipIntent = Intent(ctx, FileSenderService::class.java).apply {
             action = ACTION_SKIP
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val skipPi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 6, skipIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val skipPi = fgServicePi(ctx, transferId.hashCode() + 6, skipIntent)
         // B89: tap на уведомление → открыть Атом
         val openIntent = Intent(ctx, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -136,18 +136,12 @@ object TransferNotification {
             action = ACTION_RESUME
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val resumePi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 4, resumeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val resumePi = fgServicePi(ctx, transferId.hashCode() + 4, resumeIntent)
         val cancelIntent = Intent(ctx, FileSenderService::class.java).apply {
             action = ACTION_CANCEL
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val cancelPi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 5, cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val cancelPi = fgServicePi(ctx, transferId.hashCode() + 5, cancelIntent)
         return NotificationCompat.Builder(ctx, NotificationHelper.CHANNEL_TRANSFER)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentIntent(openAppPi(ctx, transferId.hashCode() + 20))
@@ -178,18 +172,12 @@ object TransferNotification {
             action = ACTION_RESUME
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val resumePi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 1, resumeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val resumePi = fgServicePi(ctx, transferId.hashCode() + 1, resumeIntent)
         val cancelIntent = Intent(ctx, FileSenderService::class.java).apply {
             action = ACTION_CANCEL
             putExtra(EXTRA_TRANSFER_ID, transferId)
         }
-        val cancelPi = PendingIntent.getService(
-            ctx, transferId.hashCode() + 2, cancelIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val cancelPi = fgServicePi(ctx, transferId.hashCode() + 2, cancelIntent)
         return NotificationCompat.Builder(ctx, NotificationHelper.CHANNEL_ERRORS)
             .setSmallIcon(android.R.drawable.stat_notify_error)
             .setContentIntent(openAppPi(ctx, transferId.hashCode() + 21))

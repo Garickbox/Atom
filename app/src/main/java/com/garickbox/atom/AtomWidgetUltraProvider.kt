@@ -38,7 +38,7 @@ class AtomWidgetUltraProvider : AppWidgetProvider() {
                     rv.setTextViewText(R.id.status, "$icon $pct%")
                     if (state.isReceiver) {
                         rv.setTextViewText(R.id.btn_action, "✕")
-                        rv.setOnClickPendingIntent(R.id.btn_action, piService(ctx, 7101, TransferNotification.ACTION_CANCEL))
+                        rv.setOnClickPendingIntent(R.id.btn_action, piReceiverCancel(ctx, 7101))
                     } else {
                         rv.setTextViewText(R.id.btn_action, "⏸")
                         rv.setOnClickPendingIntent(R.id.btn_action, piService(ctx, 7102, TransferNotification.ACTION_PAUSE))
@@ -81,6 +81,13 @@ class AtomWidgetUltraProvider : AppWidgetProvider() {
 
         private fun piService(ctx: Context, code: Int, action: String): PendingIntent {
             val i = Intent(ctx, FileSenderService::class.java).apply { this.action = action }
+            return PendingIntent.getForegroundService(ctx, code, i,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+        private fun piReceiverCancel(ctx: Context, code: Int): PendingIntent {
+            val i = Intent(ctx, FileReceiverService::class.java).apply {
+                action = FileReceiverService.ACTION_CANCEL_RECEIVE
+            }
             return PendingIntent.getForegroundService(ctx, code, i,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }

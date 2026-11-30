@@ -31,6 +31,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.decode.VideoFrameDecoder
@@ -85,11 +90,18 @@ class FileListActivity : AppCompatActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun ListUi() {
-        LaunchedEffect(reloadTrigger) { items = loadItems() }
-        val searchResults by remember(items, searchQuery, currentMode, currentParentId) {
-            derivedStateOf {
-                if (searchQuery.isBlank()) emptyList()
-                else performRecursiveSearch(searchQuery)
+        LaunchedEffect(reloadTrigger) {
+            items = withContext(Dispatchers.IO) { loadItems() }
+        }
+        var searchResults by remember { mutableStateOf<List<Row>>(emptyList()) }
+        LaunchedEffect(items, searchQuery, currentMode, currentParentId) {
+            if (searchQuery.isBlank()) {
+                searchResults = emptyList()
+            } else {
+                val q = searchQuery
+                delay(150L)
+                val snap = items
+                searchResults = withContext(Dispatchers.IO) { performRecursiveSearch(q, snap) }
             }
         }
         val filtered = remember(items, searchQuery, searchResults) {
@@ -227,7 +239,7 @@ class FileListActivity : AppCompatActivity() {
                             val sub = (it.relativePath ?: "").let { p -> if (p.isBlank()) fmtBytes(it.sizeBytes) else "$p · ${fmtBytes(it.sizeBytes)}" }
                             Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        IconButton(onClick = { PlaylistManager.remove(it.uri) }) { Text("✕", fontSize = 18.sp) }
+                        IconButton(onClick = { PlaylistManager.removeItem(it.uri, it.packageName) }) { Text("✕", fontSize = 18.sp) }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
                 }
@@ -244,7 +256,8 @@ class FileListActivity : AppCompatActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun RowUi(row: Row) {
-        val isChecked = PlaylistManager.contains(row.uri)
+        val rowPkg = if (currentMode == "installed_apps" && row.docId.startsWith("pkg:")) row.docId.removePrefix("pkg:") else null
+        val isChecked = PlaylistManager.containsItem(row.uri, rowPkg)
         val ctx = this@FileListActivity
         val isHidden = row.name.startsWith(".") || row.relPath.split("/").any { it.startsWith(".") && it != "." && it != ".." }
         Row(
@@ -260,7 +273,7 @@ class FileListActivity : AppCompatActivity() {
             when {
                 row.isDir -> Text("📁", fontSize = 22.sp, modifier = Modifier.size(32.dp))
                 row.icon != null -> {
-                    val bmp = remember(row.uri) { row.icon.toBitmap().asImageBitmap() }
+                    val bmp = remember(row.docId, row.uri) { row.icon.toBitmap().asImageBitmap() }
                     androidx.compose.foundation.Image(
                         bitmap = bmp,
                         contentDescription = null,
@@ -299,7 +312,7 @@ class FileListActivity : AppCompatActivity() {
                 }
                 Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!row.isDir && !TvHelper.isTv(this@FileListActivity)) Checkbox(checked = isChecked, onCheckedChange = { onTap(row) }, modifier = Modifier.size(40.dp))
+            if (!row.isDir) Checkbox(checked = isChecked, onCheckedChange = { onTap(row) }, modifier = Modifier.size(40.dp))
 
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f))
@@ -326,13 +339,14 @@ class FileListActivity : AppCompatActivity() {
             // B185a: НЕ очищаем плейлист при навигации
             reloadTrigger++
         } else {
-            if (PlaylistManager.contains(row.uri)) {
-                PlaylistManager.remove(row.uri)
+            val pkg = if (currentMode == "installed_apps" && row.docId.startsWith("pkg:")) row.docId.removePrefix("pkg:") else null
+            if (PlaylistManager.containsItem(row.uri, pkg)) {
+                PlaylistManager.removeItem(row.uri, pkg)
             } else {
-                val pkg = if (currentMode == "installed_apps" && row.docId.startsWith("pkg:")) row.docId.removePrefix("pkg:") else null
                 val added = PlaylistManager.add(PlaylistManager.Item(
                     uri = row.uri, name = row.name, sizeBytes = row.size,
-                    relativePath = row.relPath, source = currentMode, icon = row.icon,
+                    // B526 axiom#526: single-file toggle → flat save (MediaStore RELATIVE_PATH leaks full path)
+                    relativePath = null, source = currentMode, icon = row.icon,
                     packageName = pkg))
                 if (!added) android.widget.Toast.makeText(this, "Уже в плейлисте или лимит 500", android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -468,7 +482,7 @@ class FileListActivity : AppCompatActivity() {
         if (stack.isNotEmpty()) goBack() else super.onBackPressed()
     }
 
-    private fun performRecursiveSearch(query: String): List<Row> {
+    private fun performRecursiveSearch(query: String, snapshot: List<Row> = items): List<Row> {
         val q = query.lowercase()
         val out = mutableListOf<Row>()
         when (currentMode) {
@@ -532,7 +546,7 @@ class FileListActivity : AppCompatActivity() {
                     }
                 }
             }
-            "installed_apps" -> items.filter { it.name.lowercase().contains(q) }
+            "installed_apps" -> out.addAll(snapshot.filter { it.name.lowercase().contains(q) })
         }
         return out
     }
@@ -656,36 +670,41 @@ class FileListActivity : AppCompatActivity() {
     private fun sendSelected() {
         if (PlaylistManager.count == 0) return
         PlaylistManager.pendingClearOnSuccess = true
-        val items = PlaylistManager.items.toList()
-        // B185a-fix: lazy copy APK (только выбранные, не все 81)
-        val finalUris = mutableListOf<Uri>()
-        for (r in items) {
-            val u = if (r.packageName != null) {
-                val pkg = r.packageName
-                try {
-                    val src = java.io.File(packageManager.getApplicationInfo(pkg, 0).sourceDir)
-                    val dst = java.io.File(apkCacheDir, pkg + ".apk")
-                    if (!dst.exists() || dst.length() != src.length()) {
-                        src.copyTo(dst, overwrite = true)
+        val snapshot = PlaylistManager.items.toList()
+        lifecycleScope.launch(Dispatchers.IO) {
+            var validCount = 0
+            for (r in snapshot) {
+                val u = if (!r.packageName.isNullOrBlank()) {
+                    val pkg = r.packageName
+                    try {
+                        val src = java.io.File(packageManager.getApplicationInfo(pkg, 0).sourceDir)
+                        val dst = java.io.File(apkCacheDir, "$pkg.apk")
+                        if (!dst.exists() || dst.length() != src.length()) {
+                            src.copyTo(dst, overwrite = true)
+                        }
+                        val resolved = androidx.core.content.FileProvider.getUriForFile(
+                            this@FileListActivity, "$packageName.fileprovider", dst)
+                        withContext(Dispatchers.Main) {
+                            PlaylistManager.resolvePackageUri(pkg, resolved)
+                        }
+                        resolved
+                    } catch (e: Exception) {
+                        InAppLogger.err("FileList", "copy $pkg: ${e.message}")
+                        withContext(Dispatchers.Main) {
+                            android.widget.Toast.makeText(this@FileListActivity, "Ошибка копирования $pkg", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        continue
                     }
-                    androidx.core.content.FileProvider.getUriForFile(
-                        this, "$packageName.fileprovider", dst)
-                } catch (e: Exception) {
-                    InAppLogger.err("FileList", "copy $pkg: ${e.message}")
-                    android.widget.Toast.makeText(this, "Ошибка копирования $pkg", android.widget.Toast.LENGTH_SHORT).show()
-                    continue
-                }
-            } else r.uri
-            if (u != Uri.EMPTY) finalUris.add(u)
+                } else r.uri
+                if (u != Uri.EMPTY) validCount++
+            }
+            if (validCount == 0) return@launch
+            withContext(Dispatchers.Main) {
+                InAppLogger.d("FileList", "send $validCount files → PickPeer")
+                startActivity(Intent(this@FileListActivity, PickPeerActivity::class.java))
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            }
         }
-        if (finalUris.isEmpty()) return
-        val uris = finalUris
-        val paths = items.map { it.relativePath ?: "" }
-        // B185b: PickPeerActivity вместо ShareTargetActivity (внутренний flow)
-        InAppLogger.d("FileList", "send ${uris.size} files → PickPeer")
-        startActivity(Intent(this, PickPeerActivity::class.java))
-        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-        // B185a: НЕ finish — после cancel в ShareTarget вернёмся сюда с сохранённым плейлистом
     }
 
     private fun fmtBytes(b: Long): String {

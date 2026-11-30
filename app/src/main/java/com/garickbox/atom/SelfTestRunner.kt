@@ -177,6 +177,7 @@ object SelfTestRunner {
                 }
             } catch (_: Exception) { latch.countDown() }
             latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            if (android.os.Build.VERSION.SDK_INT >= 27) { try { ch.close() } catch (_: Exception) {} }
             res ?: TestResult("P2P группа", true, "timeout (skip)")
         } catch (e: Exception) {
             TestResult("P2P группа", false, "ошибка: ${e.message}")

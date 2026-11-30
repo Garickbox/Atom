@@ -508,8 +508,55 @@ object UpdateChecker {
         }
     }
 
+    private fun verifyApkSignature(ctx: Context, apk: File): Boolean {
+        return try {
+            val pm = ctx.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= 28) {
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                android.content.pm.PackageManager.GET_SIGNATURES
+            }
+            val pkgInfo = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+            if (pkgInfo.packageName != ctx.packageName) {
+                InAppLogger.err("UpdateChecker", "APK pkg mismatch: ${pkgInfo.packageName}")
+                return false
+            }
+            val curInfo = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(ctx.packageName, flags)
+            }
+            fun sigHashes(pi: android.content.pm.PackageInfo): Set<String> {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                val sigs: Array<android.content.pm.Signature>? = if (Build.VERSION.SDK_INT >= 28) {
+                    pi.signingInfo?.apkContentsSigners
+                } else {
+                    @Suppress("DEPRECATION")
+                    pi.signatures
+                }
+                return sigs?.map { s ->
+                    md.digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+                }?.toSet() ?: emptySet()
+            }
+            val a = sigHashes(pkgInfo)
+            val b = sigHashes(curInfo)
+            val ok = a.isNotEmpty() && b.isNotEmpty() && a.any { it in b }
+            if (!ok) InAppLogger.err("UpdateChecker", "APK signing certificate mismatch")
+            ok
+        } catch (e: Exception) {
+            InAppLogger.err("UpdateChecker", "verifyApkSignature error: ${e.message}")
+            false
+        }
+    }
+
     private fun installApk(ctx: Context, apk: File) {
         try {
+            if (!verifyApkSignature(ctx, apk)) {
+                Toast.makeText(ctx, "Ошибка проверки подписи APK", Toast.LENGTH_LONG).show()
+                return
+            }
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")

@@ -28,19 +28,28 @@ object PlaylistManager {
     /** Флаг: очистить плейлист при следующем Success (устанавливается при send) */
     @Volatile var pendingClearOnSuccess: Boolean = false
 
-    /** Добавить, если нет дубликата по uri. Возвращает true если добавлено. */
+    private fun Item.uniqueKey(): String =
+        if (!packageName.isNullOrBlank()) "pkg:$packageName" else uri.toString()
+
+    /** Добавить, если нет дубликата по packageName или uri. Возвращает true если добавлено. */
     fun add(item: Item): Boolean {
         if (_items.size >= 500) {
             android.util.Log.w("Playlist", "MAX 500 — skip ${item.name}")
             return false
         }
-        if (_items.any { it.uri == item.uri }) return false
+        val key = item.uniqueKey()
+        if (_items.any { it.uniqueKey() == key }) return false
         _items.add(item)
         return true
     }
 
     fun remove(uri: Uri) {
-        _items.removeAll { it.uri == uri }
+        _items.removeAll { it.uri == uri && it.packageName.isNullOrBlank() }
+    }
+
+    fun removeItem(uri: Uri, packageName: String? = null) {
+        val key = if (!packageName.isNullOrBlank()) "pkg:$packageName" else uri.toString()
+        _items.removeAll { it.uniqueKey() == key }
     }
 
     fun clear() {
@@ -48,6 +57,18 @@ object PlaylistManager {
         pendingClearOnSuccess = false
     }
 
-    fun contains(uri: Uri): Boolean = _items.any { it.uri == uri }
+    fun contains(uri: Uri): Boolean = _items.any { it.uri == uri && it.packageName.isNullOrBlank() }
+
+    fun containsItem(uri: Uri, packageName: String? = null): Boolean {
+        val key = if (!packageName.isNullOrBlank()) "pkg:$packageName" else uri.toString()
+        return _items.any { it.uniqueKey() == key }
+    }
+
+    fun resolvePackageUri(packageName: String, resolvedUri: Uri) {
+        val idx = _items.indexOfFirst { it.packageName == packageName }
+        if (idx >= 0) {
+            _items[idx] = _items[idx].copy(uri = resolvedUri)
+        }
+    }
 }
 
