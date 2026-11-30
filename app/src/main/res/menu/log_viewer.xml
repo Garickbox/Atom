@@ -13,3 +13,4 @@
         android:title="Очистить"
         app:showAsAction="never" />
 </menu>
+

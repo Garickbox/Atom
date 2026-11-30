@@ -50,3 +50,4 @@ object PlaylistManager {
 
     fun contains(uri: Uri): Boolean = _items.any { it.uri == uri }
 }
+

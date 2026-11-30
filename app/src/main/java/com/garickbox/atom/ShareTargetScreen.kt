@@ -193,3 +193,4 @@ private fun pluralFiles(n: Int): String = when {
     n % 10 in 2..4 -> "файла"
     else -> "файлов"
 }
+

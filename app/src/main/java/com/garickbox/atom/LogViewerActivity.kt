@@ -147,3 +147,4 @@ class LogViewerActivity : AppCompatActivity() {
         }
     }
 }
+

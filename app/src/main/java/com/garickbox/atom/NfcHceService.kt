@@ -129,3 +129,4 @@ class NfcHceService : HostApduService() {
         selectedFile = 0
     }
 }
+

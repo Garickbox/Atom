@@ -644,3 +644,4 @@ class WifiDirectManager(private val ctx: Context) {
         InAppLogger.nfc("WifiDirect", "cleanup")
     }
 }
+

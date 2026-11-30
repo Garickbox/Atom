@@ -7,3 +7,4 @@
     <!-- B96: B78 переключил APK на getExternalFilesDir("apk") — нужен external-files path -->
     <external-files-path name="apk_external" path="apk/" />
 </paths>
+

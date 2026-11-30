@@ -402,3 +402,4 @@ class MainActivity : AppCompatActivity() {
 
     private fun isTv(): Boolean = TvHelper.isTv(this)
 }
+

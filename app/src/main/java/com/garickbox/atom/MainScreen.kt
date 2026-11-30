@@ -532,3 +532,4 @@ private fun fmtSpeed(bps: Long): String {
     if (bps <= 0) return "…"
     return "%.1f МБ/с".format(bps / 1024.0 / 1024.0)
 }
+

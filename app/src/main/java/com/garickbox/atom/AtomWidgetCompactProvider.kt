@@ -150,3 +150,4 @@ class AtomWidgetCompactProvider : AppWidgetProvider() {
         if (intent.action == "com.garickbox.atom.WIDGET_REFRESH_COMPACT") refresh(context, force = true)
     }
 }
+

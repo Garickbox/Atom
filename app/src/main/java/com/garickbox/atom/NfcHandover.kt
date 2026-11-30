@@ -19,3 +19,4 @@ data class NfcHandover(val ssid: String, val passphrase: String, val ip: String)
         }
     }
 }
+

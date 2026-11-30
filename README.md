@@ -227,3 +227,4 @@ TBD (GPL-3.0 или Apache-2.0 после 0.2). Пока — использов�
 [⭐ Star](https://github.com/Garickbox/Atom) · [📥 Download](https://github.com/Garickbox/Atom/releases/latest)
 
 </div>
+

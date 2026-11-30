@@ -124,7 +124,7 @@ class FileSenderService : Service() {
             startForeground(NOTIF_ID, buildInitialFgsNotif())
         } catch (e: Exception) {
             InAppLogger.err("FileSenderService", "B113: startForeground fail: ${e.message}")
-            // B113b axiom#511: NO decrement here — onDestroy() releases
+            try { AtomController.setTransferActive(false) } catch (_: Exception) {}
             stopSelf()
             return
         }
@@ -173,12 +173,6 @@ class FileSenderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                // B522 axiom#522: multi-tap guard — decline if transfer already running
-                val curState = AtomController.transferState.value
-                if (curState is TransferState.Running && currentJob?.isActive == true) {
-                    InAppLogger.d("FileSenderService", "B522: skip new tap — transfer running (${curState.fileName})")
-                    return START_NOT_STICKY
-                }
                 val peerIp = intent.getStringExtra(EXTRA_PEER_IP) ?: return START_NOT_STICKY
                 val peerId = intent.getStringExtra(EXTRA_PEER_ID) ?: ""
                 val peerName = intent.getStringExtra(EXTRA_PEER_NAME) ?: "?"
@@ -304,8 +298,8 @@ class FileSenderService : Service() {
                 try {
                     val cancelJson = JSONObject().apply { put("tid", cur.transferId) }
                     AtomController.meshNode?.sendPacketBlocking(
-                        lastPeerIp, MeshPacket(PacketType.FILE_PAUSE, cancelJson), 800L
-                    )  // B513: 800ms symmetric with FILE_CANCEL
+                        lastPeerIp, MeshPacket(PacketType.FILE_PAUSE, cancelJson), 300L
+                    )
                 } catch (_: Exception) {}
 
                 try { com.mesh.core.CompactLog.pause(cur.fileIndex) } catch (_: Exception) {}
@@ -400,12 +394,7 @@ class FileSenderService : Service() {
 
             try { com.mesh.core.InAppLogger.send("START files=" + uris.size + " peer=" + peerName + "@" + peerIp) } catch (_: Exception) {}
             // Probe — только в лог, не блокирует
-            // B521 axiom#521: WNS onAvailable != route ready — retry probe with backoff
-            var alive = false
-            for ((i, t) in listOf(1000L, 2000L, 4000L).withIndex()) {
-                if (node.probePeer(peerIp, t)) { alive = true; break }
-                if (i < 2) kotlinx.coroutines.delay(500L)
-            }
+            val alive = node.probePeer(peerIp, 2000)
             if (!alive) {
                 InAppLogger.err("FileSenderService", "B201: probe FAIL $peerIp - abort (no 45s retry)")
                 AtomController.transferState.value = TransferState.Failed(
@@ -433,7 +422,6 @@ class FileSenderService : Service() {
                 }
             }
 
-            try {  // B512: keepAlive cancel in finally (protect CancellationException)
             val finalFileCount = if (totalFileCount > 0) totalFileCount else uris.size
             for ((idx, uri) in uris.withIndex()) {
                 if (!isActive) break
@@ -526,11 +514,6 @@ class FileSenderService : Service() {
                     timestamp = System.currentTimeMillis(),
                     savedPath = ""
                 ))
-            }
-
-            } finally {  // B512: keepAlive cancel on exception path too
-                keepAliveJob?.cancel()
-                keepAliveJob = null
             }
 
             keepAliveJob?.cancel()
@@ -886,11 +869,6 @@ class FileSenderService : Service() {
                     for (retry in 1..5) {
                         try {
                             socket = node.openTcpTo(peerIp, 5000)
-                            // B525 axiom#525: sender-side symmetry with B225 (receiver) — 64KB default → 8MB
-                            socket.sendBufferSize = 8 * 1024 * 1024
-                            socket.receiveBufferSize = 8 * 1024 * 1024
-                            socket.tcpNoDelay = true
-                            socket.keepAlive = true
                             val tcpMs = System.currentTimeMillis() - tcpStart
                             InAppLogger.d("FileSenderService",
                                 "tcp connect OK (thread $i, attempt $retry, ${tcpMs}ms)")
@@ -1208,3 +1186,4 @@ private fun displayName(uri: Uri): String? {
     class DeclineException(val reason: String) : Exception("Peer declined: $reason")
 
 }
+

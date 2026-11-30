@@ -74,3 +74,4 @@ object CompactLog {
         InAppLogger.compact("$dt R/$sizeMB/$saveMs/$shaMs$tail")
     }
 }
+

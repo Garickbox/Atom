@@ -58,3 +58,4 @@ class NameSetupActivity : AppCompatActivity() {
         return "Телефон"
     }
 }
+

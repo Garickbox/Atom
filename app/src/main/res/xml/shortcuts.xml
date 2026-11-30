@@ -28,3 +28,4 @@
             android:targetClass="com.garickbox.atom.ShortcutActivity" />
     </shortcut>
 </shortcuts>
+

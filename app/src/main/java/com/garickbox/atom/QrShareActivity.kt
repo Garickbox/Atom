@@ -357,3 +357,4 @@ class QrShareActivity : AppCompatActivity() {
         InAppLogger.nfc("QrServer", "B187: onDestroy, group kept for background connect")
     }
 }
+

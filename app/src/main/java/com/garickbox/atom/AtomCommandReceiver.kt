@@ -214,3 +214,4 @@ class AtomCommandReceiver : BroadcastReceiver() {
         const val ACTION_HISTORY_RESULT = "com.garickbox.atom.HISTORY_RESULT"
     }
 }
+

@@ -715,3 +715,4 @@ object UpdateChecker {
         return "%.1f ГБ".format(b / 1024.0 / 1024.0 / 1024.0)
     }
 }
+

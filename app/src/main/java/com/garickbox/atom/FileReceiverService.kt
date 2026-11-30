@@ -88,7 +88,6 @@ class FileReceiverService : Service() {
         @Volatile
         private var instance: FileReceiverService? = null
         private val activeFinalizes = java.util.concurrent.atomic.AtomicInteger(0)
-        fun isFinalizing(): Boolean = activeFinalizes.get() > 0  // B523 axiom#523
 
         fun finalizeStart() { activeFinalizes.incrementAndGet() }
         fun finalizeEnd(ctx: Context) {
@@ -124,7 +123,7 @@ class FileReceiverService : Service() {
             startForeground(NOTIF_ID, buildNotif("Подготовка", 0, 0, 0L))
         } catch (e: Exception) {
             InAppLogger.err("FileReceiverService", "B114: startForeground fail: ${e.message}")
-            // B114b axiom#511: NO decrement here — onDestroy() releases
+            try { AtomController.setTransferActive(false) } catch (_: Exception) {}
             instance = null
             stopSelf()
             return
@@ -249,3 +248,4 @@ class FileReceiverService : Service() {
         return "%.1f ГБ".format(b / 1024.0 / 1024.0 / 1024.0)
     }
 }
+

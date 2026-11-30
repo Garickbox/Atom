@@ -7,3 +7,4 @@ interface MeshLogger {
 object AndroidMeshLogger : MeshLogger {
     override fun d(tag: String, msg: String) = InAppLogger.d(tag, msg)
 }
+

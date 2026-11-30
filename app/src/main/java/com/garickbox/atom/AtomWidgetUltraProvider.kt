@@ -108,3 +108,4 @@ class AtomWidgetUltraProvider : AppWidgetProvider() {
         if (intent.action == "com.garickbox.atom.WIDGET_REFRESH_ULTRA") refresh(context, force = true)
     }
 }
+

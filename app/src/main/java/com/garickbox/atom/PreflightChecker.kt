@@ -101,3 +101,4 @@ object PreflightChecker {
         else issues.joinToString("; ") { "${it.id}(${it.title})" }
     }
 }
+

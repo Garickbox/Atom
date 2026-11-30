@@ -47,12 +47,10 @@ object FileReceiver {
         val paused: AtomicBoolean = AtomicBoolean(false),
         val sockets: CopyOnWriteArrayList<Socket> = CopyOnWriteArrayList(),
         @Volatile var lastProgressAt: Long = System.currentTimeMillis(),
-        val startedAt: Long = System.currentTimeMillis(),  // B524: speed metric
         @Volatile var watchdogStarted: Boolean = false,
         val relativePath: String? = null,  // B15
         val generation: AtomicInteger = AtomicInteger(1),  // B112: resume race guard
-        val peerId: String = "",  // B113: hijack по peerId (peerName не уникален)
-        val pausedReleased: AtomicInteger = AtomicInteger(0)  // B507: only-last-wins busy release on pause
+        val peerId: String = ""  // B113: hijack по peerId (peerName не уникален)
     )
 
     fun onOffer(offer: MeshNode.FileOffer, ctx: Context) {
@@ -106,7 +104,6 @@ object FileReceiver {
                 existing.finished.set(0)
                 existing.failed.set(false)
                 existing.paused.set(false)
-                existing.pausedReleased.set(0)  // B507: reset counter for resume
                 existing.lastProgressAt = System.currentTimeMillis()
                 InAppLogger.d("FileReceiver",
                     "B112: resume tid=${offer.transferId.take(8)} gen=${existing.generation.get()}")
@@ -130,7 +127,7 @@ object FileReceiver {
         // Это снимает lock даже если finalize async ещё не удалил сессию из map
         // (было 7-12-секундные busy от старого кода на receiver).
         if (_isBusy.get()) {
-            if (activeCount == 0 && !FileReceiverService.isFinalizing()) {
+            if (activeCount == 0) {
                 InAppLogger.d("FileReceiver",
                     "B18: smart self-heal — no active sessions, releasing busy (sessions=${activeSessions.size})")
                 _isBusy.set(false)
@@ -411,9 +408,7 @@ object FileReceiver {
                     } else if (session.paused.get() && !session.failed.get()) {
                         InAppLogger.d("FileReceiver",
                             "thread $threadIdx paused — keeping .part (tid=${session.tid.take(8)})")
-                        // B507 axiom#507: only LAST paused thread releases busy
-                        val pausedDone = session.pausedReleased.incrementAndGet()
-                        if (pausedDone >= session.threadCount) { _isBusy.set(false) }
+                        _isBusy.set(false)
                     } else {
                         val done = session.finished.incrementAndGet()
                         InAppLogger.d("FileReceiver",
@@ -749,13 +744,6 @@ object FileReceiver {
         } finally {
             InAppLogger.d("FileReceiver",
                 "finalize DONE in ${System.currentTimeMillis() - finalizeStart}ms")
-            // B524 axiom#524: speed metric for next benchmarks
-            val totalMs = System.currentTimeMillis() - session.startedAt
-            if (totalMs > 0) {
-                val mbps = session.totalSize / 1024.0 / 1024.0 / (totalMs / 1000.0)
-                InAppLogger.d("FileReceiver",
-                    "B524 speed: ${session.totalSize / 1024 / 1024}MB in ${totalMs}ms = ${"%.1f".format(mbps)} MB/s (tid=${session.tid.take(8)})")
-            }
         }
     }
 
@@ -782,12 +770,7 @@ fun cancelActiveReceive(ctx: Context) {
             s.partFile.delete()
         }
         activeSessions.clear()
-        // B508 axiom#508: 300ms delay for thread finalization (same as onCancel B94)
-        Thread {
-            Thread.sleep(300)
-            _isBusy.set(false)
-            InAppLogger.d("FileReceiver", "B508: busy released after cancel wait")
-        }.apply { isDaemon = true }.start()
+        _isBusy.set(false)
         AtomController.transferState.value = TransferState.Idle
         FileReceiverService.stop(ctx)
     }
@@ -840,3 +823,4 @@ fun cancelActiveReceive(ctx: Context) {
         FileReceiverService.stop(ctx)
     }
 }
+

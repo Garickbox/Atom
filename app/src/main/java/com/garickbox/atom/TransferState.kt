@@ -44,3 +44,4 @@ sealed class TransferState {
         val bytesTotal: Long
     ) : TransferState()
 }
+

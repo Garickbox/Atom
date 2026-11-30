@@ -365,3 +365,4 @@ class QrScanActivity : AppCompatActivity() {
         }, 2500L)
     }
 }
+

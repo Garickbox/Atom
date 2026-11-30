@@ -91,3 +91,4 @@ object InAppLogger {
         if (cur.exists()) cur.renameTo(File(dd, "atom.log.1"))
     }
 }
+

@@ -175,3 +175,4 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 }
+

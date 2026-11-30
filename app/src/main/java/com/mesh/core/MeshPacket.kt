@@ -21,3 +21,4 @@ data class MeshPacket(val type: PacketType, val payload: JSONObject) {
         }
     }
 }
+

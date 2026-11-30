@@ -106,3 +106,4 @@ object AboutDialog {
         }
     }
 }
+
