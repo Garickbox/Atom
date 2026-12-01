@@ -21,7 +21,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mesh.core.InAppLogger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class FileBrowserActivity : AppCompatActivity() {
 
@@ -55,7 +57,10 @@ class FileBrowserActivity : AppCompatActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun BrowserUi() {
-        val cats = remember { loadCategories() }
+        var cats by remember { mutableStateOf<List<Category>>(emptyList()) }
+        LaunchedEffect(Unit) {
+            cats = withContext(Dispatchers.IO) { loadCategories() }
+        }
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
 

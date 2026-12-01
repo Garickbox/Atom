@@ -10,7 +10,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.lifecycleScope
 import com.mesh.core.InAppLogger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity() {
     companion object {
@@ -349,24 +351,27 @@ class MainActivity : AppCompatActivity() {
             showDownloadDialog(UpdateChecker.currentRelease)
             attachDownloadListeners()
         } else if (!UpdateChecker.isDownloading) {
-            try {
-                val ready = UpdateChecker.findDownloadedApk(this)
-                if (ready != null) {
-                    val key = ready.name + "_" + ready.dateAdded
+            lifecycleScope.launch {
+                try {
+                    val ready = withContext(Dispatchers.IO) {
+                        UpdateChecker.findDownloadedApk(this@MainActivity)
+                    } ?: return@launch
+                    if (isFinishing || isDestroyed) return@launch
+                    val key = "${ready.name}_${ready.dateAdded}"
                     val prefs = getSharedPreferences("atom", MODE_PRIVATE)
                     if (prefs.getString("b78_last_offered_apk", "") != key) {
                         prefs.edit().putString("b78_last_offered_apk", key).apply()
-                        androidx.appcompat.app.AlertDialog.Builder(this)
+                        androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                             .setTitle("⬆️ Обновление готово")
                             .setMessage("Установить ${ready.name}?")
                             .setPositiveButton("Установить") { _, _ ->
-                                try { UpdateChecker.installApkFromUriPublic(this, ready.uri) }
-                                catch (e: Exception) { Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show() }
+                                try { UpdateChecker.installApkFromUriPublic(this@MainActivity, ready.uri) }
+                                catch (e: Exception) { Toast.makeText(this@MainActivity, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show() }
                             }
                             .setNegativeButton("Позже", null).show()
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
         }
 
         val issues = PreflightChecker.issues(this)

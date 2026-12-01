@@ -41,11 +41,44 @@ object AtomController {
     @Volatile var currentP2pFrequencyHz: Int = 0  // B121: 0=unknown, 2412/5180 MHz после connect
     @Volatile var nfcFlowActive: Boolean = false   // B188: NFC-flow → skip continuousDiscover (axiom#212)
     @Volatile var hotspotReservation: android.net.wifi.WifiManager.LocalOnlyHotspotReservation? = null
+    @Volatile var qrP2pChannel: android.net.wifi.p2p.WifiP2pManager.Channel? = null
     var onKnownPeersUpdated: ((List<KnownP2pPeer>) -> Unit)? = null
 
     fun closeHotspot() {
         try { hotspotReservation?.close() } catch (_: Exception) {}
         hotspotReservation = null
+    }
+
+    fun closeQrP2pChannel() {
+        val ch = qrP2pChannel
+        qrP2pChannel = null
+        if (ch != null && android.os.Build.VERSION.SDK_INT >= 27) {
+            try { ch.close() } catch (_: Exception) {}
+        }
+    }
+
+    fun defaultP2pConnectedHandler(conn: WifiDirectManager.P2PConnection) {
+        currentP2pFrequencyHz = conn.frequencyHz
+        val bandStr = when {
+            conn.frequencyHz >= 5000 -> "5 GHz"
+            conn.frequencyHz >= 2400 -> "2.4 GHz"
+            else -> "unknown"
+        }
+        InAppLogger.d(
+            "AtomController",
+            "p2p connected isGO=${conn.isGroupOwner} goIp=${conn.groupOwnerAddress} band=$bandStr (${conn.frequencyHz} MHz)"
+        )
+        if (!conn.isGroupOwner && conn.groupOwnerAddress.isNotBlank()) {
+            _meshNode?.sendHello(conn.groupOwnerAddress)
+            InAppLogger.d("AtomController", "HELLO → GO ${conn.groupOwnerAddress}")
+        }
+    }
+
+    fun resetWifiDirectCallbacks() {
+        val wd = wifiDirect ?: return
+        wd.onConnected = ::defaultP2pConnectedHandler
+        wd.onPeersChanged = null
+        wd.onError = null
     }
 
     val meshNode: MeshNode? get() = _meshNode
@@ -96,20 +129,7 @@ object AtomController {
         val wd = WifiDirectManager(ctx.applicationContext)
         wd.init()
         // P2P: после подключения клиент шлёт HELLO на IP Group Owner
-        wd.onConnected = { conn ->
-            currentP2pFrequencyHz = conn.frequencyHz
-            val bandStr = when {
-                conn.frequencyHz >= 5000 -> "5 GHz"
-                conn.frequencyHz >= 2400 -> "2.4 GHz"
-                else -> "unknown"
-            }
-            InAppLogger.d("AtomController",
-                "p2p connected isGO=${conn.isGroupOwner} goIp=${conn.groupOwnerAddress} band=$bandStr (${conn.frequencyHz} MHz)")
-            if (!conn.isGroupOwner && conn.groupOwnerAddress.isNotBlank()) {
-                _meshNode?.sendHello(conn.groupOwnerAddress)
-                InAppLogger.d("AtomController", "HELLO → GO ${conn.groupOwnerAddress}")
-            }
-        }
+        wd.onConnected = ::defaultP2pConnectedHandler
         wifiDirect = wd
 
         // B11.2-fix: автосохранение MAC всех найденных/подключённых пиров.

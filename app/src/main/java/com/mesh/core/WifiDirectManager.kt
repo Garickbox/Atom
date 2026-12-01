@@ -110,7 +110,9 @@ class WifiDirectManager(private val ctx: Context) {
                 return
             }
             channel = manager!!.initialize(ctx, Looper.getMainLooper()) {
-                InAppLogger.nfc("WifiDirect", "channel disconnected")
+                InAppLogger.nfc("WifiDirect", "channel disconnected — resetting initialized flag")
+                channel = null
+                initialized = false
             }
             if (channel == null) {
                 InAppLogger.nfc("WifiDirect", "channel null")
@@ -304,77 +306,58 @@ class WifiDirectManager(private val ctx: Context) {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    fun connectAsClient(mac: String) {
-        // B172: Redmi всегда client — skip GO Negotiation (~3-5s)
-        try {
-            val ch = channel
-            if (ch == null) { onError?.invoke("channel null"); return }
-            val config = if (Build.VERSION.SDK_INT >= 29) {
-                val c = android.net.wifi.p2p.WifiP2pConfig.Builder()
-                    .setDeviceAddress(android.net.MacAddress.fromString(mac))
-                    .setGroupOperatingBand(android.net.wifi.p2p.WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
-                    .build()
-                // B172fix: groupOwnerIntent — public field на WifiP2pConfig, не Builder
-                @Suppress("DEPRECATION")
-                c.groupOwnerIntent = 0
-                c
-            } else {
-                @Suppress("DEPRECATION")
-                android.net.wifi.p2p.WifiP2pConfig().apply {
-                    deviceAddress = mac
-                    groupOwnerIntent = 0
+    private fun buildPeerConfig(mac: String, asClient: Boolean): android.net.wifi.p2p.WifiP2pConfig {
+        return if (Build.VERSION.SDK_INT >= 29) {
+            android.net.wifi.p2p.WifiP2pConfig.Builder()
+                .setDeviceAddress(android.net.MacAddress.fromString(mac))
+                .setGroupOperatingBand(android.net.wifi.p2p.WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                .build().also { cfg ->
+                    if (asClient) {
+                        @Suppress("DEPRECATION")
+                        cfg.groupOwnerIntent = 0
+                    }
                 }
+        } else {
+            @Suppress("DEPRECATION")
+            android.net.wifi.p2p.WifiP2pConfig().apply {
+                deviceAddress = mac
+                if (asClient) groupOwnerIntent = 0
             }
-            InAppLogger.nfc("WifiDirect", "B172: connectAsClient $mac (intent=0, 5GHz)")
-            manager!!.connect(ch, config, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() { InAppLogger.nfc("WifiDirect", "B172: connectAsClient initiated") }
-                override fun onFailure(reason: Int) {
-                    InAppLogger.nfc("WifiDirect", "B172: connectAsClient failed $reason")
-                    onError?.invoke("Connect failed (код $reason)")
-                }
-            })
-        } catch (e: Exception) {
-            InAppLogger.nfc("WifiDirect:ERR", "B172 connectAsClient: ${e.message}")
-            onError?.invoke("Connect error: ${e.message}")
         }
     }
 
-@SuppressLint("MissingPermission")
-    fun connect(mac: String) {
-        if (manager == null || channel == null) {
+    @SuppressLint("MissingPermission")
+    private fun connectInternal(mac: String, asClient: Boolean) {
+        val ch = channel
+        val mgr = manager
+        if (mgr == null || ch == null) {
             onError?.invoke("Wi-Fi Direct не инициализирован")
             return
         }
         try {
-            // B121: prefer 5 GHz (API 29+). Framework может игнорировать, если 5 GHz занят
-            val config = if (Build.VERSION.SDK_INT >= 29) {
-                // B121fix2: Builder.setDeviceAddress ожидает MacAddress, не String
-                android.net.wifi.p2p.WifiP2pConfig.Builder()
-                    .setDeviceAddress(android.net.MacAddress.fromString(mac))
-                    .setGroupOperatingBand(android.net.wifi.p2p.WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
-                    .build()
-            } else {
-                @Suppress("DEPRECATION")
-                android.net.wifi.p2p.WifiP2pConfig().apply {
-                    deviceAddress = mac
-                }
-            }
-            InAppLogger.nfc("WifiDirect", "connect to $mac (B121: prefer 5GHz on API29+)")
-            manager!!.connect(channel, config, object : WifiP2pManager.ActionListener {
+            val config = buildPeerConfig(mac, asClient)
+            val modeLabel = if (asClient) "connectAsClient(intent=0)" else "connect"
+            InAppLogger.nfc("WifiDirect", "$modeLabel $mac (5GHz API29+)")
+            mgr.connect(ch, config, object : WifiP2pManager.ActionListener {
                 override fun onSuccess() {
-                    InAppLogger.nfc("WifiDirect", "connect initiated (system decides fresh vs reinvoke)")
+                    InAppLogger.nfc("WifiDirect", "$modeLabel initiated")
                 }
                 override fun onFailure(reason: Int) {
-                    InAppLogger.nfc("WifiDirect", "connect failed: $reason")
+                    InAppLogger.nfc("WifiDirect", "$modeLabel failed: $reason")
                     onError?.invoke("Connect failed (код $reason)")
                 }
             })
         } catch (e: Exception) {
-            InAppLogger.nfc("WifiDirect", "connect error: ${e.message}")
+            InAppLogger.nfc("WifiDirect:ERR", "connect error: ${e.message}")
             onError?.invoke("Ошибка connect: ${e.message}")
         }
     }
+
+    @SuppressLint("MissingPermission")
+    fun connectAsClient(mac: String) = connectInternal(mac, asClient = true)
+
+    @SuppressLint("MissingPermission")
+    fun connect(mac: String) = connectInternal(mac, asClient = false)
 
     /**
      * Пробует выставить 5 GHz в WifiP2pConfig через reflection.
@@ -636,12 +619,17 @@ class WifiDirectManager(private val ctx: Context) {
     }
 
     fun cleanup() {
+        stopContinuousDiscover()
         try {
             receiver?.let { ctx.unregisterReceiver(it) }
         } catch (_: Exception) {}
         receiver = null
+        if (Build.VERSION.SDK_INT >= 27) {
+            try { channel?.close() } catch (_: Exception) {}
+        }
+        channel = null
         initialized = false
-        InAppLogger.nfc("WifiDirect", "cleanup")
+        InAppLogger.nfc("WifiDirect", "cleanup (receiver unregistered, channel closed)")
     }
 }
 

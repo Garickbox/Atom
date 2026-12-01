@@ -59,15 +59,7 @@ class ShareTargetActivity : AppCompatActivity() {
     override fun onDestroy() {
         livePeersJob?.cancel()
         try {
-            AtomController.wifiDirect?.onConnected = { conn ->
-                if (!conn.isGroupOwner && conn.groupOwnerAddress.isNotBlank()) {
-                    AtomController.meshNode?.sendHello(conn.groupOwnerAddress)
-                }
-            }
-        } catch (_: Exception) {}
-        try {
-            AtomController.wifiDirect?.onPeersChanged = null
-            AtomController.wifiDirect?.onError = null
+            AtomController.resetWifiDirectCallbacks()
         } catch (_: Exception) {}
         try { tvDialog?.dismiss() } catch (_: Exception) {}
         tvDialog = null
@@ -233,18 +225,25 @@ class ShareTargetActivity : AppCompatActivity() {
         wd.discoverPeers()
     }
 
-    private fun connectP2pQuick(mac: String, name: String) {
-        InAppLogger.d("ShareTarget", "quick connect: $mac $name")
+    private fun connectP2pQuick(mac: String, name: String) = connectP2pInternal(mac, name, quick = true)
+
+    private fun connectP2p(mac: String, name: String) = connectP2pInternal(mac, name, quick = false)
+
+    private fun connectP2pInternal(mac: String, name: String, quick: Boolean) {
+        InAppLogger.d("ShareTarget", "connect(quick=$quick): $mac $name")
         val wd = AtomController.wifiDirect ?: return
         try { wd.stopContinuousDiscover() } catch (_: Exception) {}
+        if (!quick) p2pSearchingState.value = false
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Подключаюсь к $name…")
-            .setMessage("5-15 секунд")
+            .setMessage(if (quick) "5-15 секунд" else "10-20 секунд")
             .setCancelable(false).show()
         var done = false
-        lifecycleScope.launch {
-            delay(3000L)
-            if (!done) wd.forceFreshConnect(mac)
+        if (quick) {
+            lifecycleScope.launch {
+                delay(3000L)
+                if (!done) wd.forceFreshConnect(mac)
+            }
         }
         lifecycleScope.launch {
             delay(20000L)
@@ -252,7 +251,7 @@ class ShareTargetActivity : AppCompatActivity() {
                 done = true
                 try { dialog.dismiss() } catch (_: Exception) {}
                 try { wd.disconnect() } catch (_: Exception) {}
-                Toast.makeText(this@ShareTargetActivity, "Не удалось", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@ShareTargetActivity, "Не удалось подключиться", Toast.LENGTH_LONG).show()
                 finish()
             }
         }
@@ -264,7 +263,7 @@ class ShareTargetActivity : AppCompatActivity() {
             Toast.makeText(this@ShareTargetActivity, err, Toast.LENGTH_LONG).show()
             finish()
         }
-        wd.onConnected = onConnected@ { conn ->
+        wd.onConnected = onConnected@{ conn ->
             if (done) return@onConnected
             done = true
             InAppLogger.d("ShareTarget", "connected isGO=${conn.isGroupOwner} goIp=${conn.groupOwnerAddress}")
@@ -278,61 +277,7 @@ class ShareTargetActivity : AppCompatActivity() {
                 }
                 try { dialog.dismiss() } catch (_: Exception) {}
                 if (peer != null) {
-                    AtomController.saveKnownP2pPeer(mac, peer.name)
-                    FileSenderService.startTransfer(this@ShareTargetActivity, peer, uris, urisRelativePaths)
-                    MainActivity.returnToMain(this@ShareTargetActivity)
-                    finish()
-                } else {
-                    val targetIp = if (!conn.isGroupOwner) conn.groupOwnerAddress else null
-                    if (targetIp != null) {
-                        val fakePeer = Peer(id = "p2p", name = name, ip = targetIp)
-                        FileSenderService.startTransfer(this@ShareTargetActivity, fakePeer, uris, urisRelativePaths)
-                        MainActivity.returnToMain(this@ShareTargetActivity)
-                        finish()
-                    } else {
-                        Toast.makeText(this@ShareTargetActivity, "Не получили IP", Toast.LENGTH_LONG).show()
-                        finish()
-                    }
-                }
-            }
-        }
-        wd.connect(mac)
-    }
-
-    private fun connectP2p(mac: String, name: String) {
-        InAppLogger.d("ShareTarget", "connect: $mac $name")
-        val wd = AtomController.wifiDirect ?: return
-        try { wd.stopContinuousDiscover() } catch (_: Exception) {}
-        p2pSearchingState.value = false
-        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Подключаюсь к $name…")
-            .setMessage("10-20 секунд")
-            .setCancelable(false).show()
-        var done = false
-        lifecycleScope.launch {
-            delay(20000L)
-            if (!done) {
-                done = true
-                try { dialog.dismiss() } catch (_: Exception) {}
-                try { wd.disconnect() } catch (_: Exception) {}
-                Toast.makeText(this@ShareTargetActivity, "Не удалось подключиться", Toast.LENGTH_LONG).show()
-                finish()
-            }
-        }
-        wd.onConnected = onConnected@ { conn ->
-            if (done) return@onConnected
-            done = true
-            InAppLogger.d("ShareTarget", "p2p connected: isGO=${conn.isGroupOwner}")
-            AtomController.saveKnownP2pPeer(mac, name)
-            val node = AtomController.meshNode
-            if (node != null && !conn.isGroupOwner) node.sendHello(conn.groupOwnerAddress)
-            lifecycleScope.launch {
-                delay(2500L)
-                val peer = AtomController.peers.value.firstOrNull {
-                    it.ip == conn.groupOwnerAddress && it.id != AtomController.myId
-                }
-                try { dialog.dismiss() } catch (_: Exception) {}
-                if (peer != null) {
+                    if (quick) AtomController.saveKnownP2pPeer(mac, peer.name)
                     FileSenderService.startTransfer(this@ShareTargetActivity, peer, uris, urisRelativePaths)
                     MainActivity.returnToMain(this@ShareTargetActivity)
                     finish()

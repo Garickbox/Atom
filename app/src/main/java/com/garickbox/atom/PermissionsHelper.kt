@@ -15,11 +15,13 @@ object PermissionsHelper {
         // Уведомления (33+)
         if (sdk >= 33) list.add(Manifest.permission.POST_NOTIFICATIONS)
 
-        // P2P discovery — базовая локация нужна на всех версиях
-        list.add(Manifest.permission.ACCESS_FINE_LOCATION)
-
-        // 33+: nearby devices заменяет location для P2P
-        if (sdk >= 33) list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        // API 26-32: ACCESS_FINE_LOCATION нужен для Wi-Fi Direct/scan;
+        // API 33+: используется NEARBY_WIFI_DEVICES с usesPermissionFlags="neverForLocation".
+        if (sdk >= 33) {
+            list.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            list.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
 
         // Медиа для сохранения файлов на приёмнике
         when {

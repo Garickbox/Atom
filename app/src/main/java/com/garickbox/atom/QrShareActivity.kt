@@ -37,6 +37,7 @@ class QrShareActivity : AppCompatActivity() {
         } catch (_: Exception) {}
         // B166a: каждое открытие QrShare — с чистого P2P
         try { AtomController.closeHotspot() } catch (_: Exception) {}
+        try { AtomController.closeQrP2pChannel() } catch (_: Exception) {}
         try { AtomController.wifiDirect?.forgetAllGroups() } catch (_: Exception) {}
         // B102b: TV — снять portrait lock + overscan 48/27dp
         if (!TvHelper.isTv(this)) {
@@ -76,10 +77,11 @@ class QrShareActivity : AppCompatActivity() {
             startHotspot()
             return
         }
-        val channel = wm.initialize(this, Looper.getMainLooper()) {}
+        val channel = wm.initialize(this, Looper.getMainLooper()) { AtomController.qrP2pChannel = null }
         if (channel == null) {
             startHotspot(); return
         }
+        AtomController.qrP2pChannel = channel
 
         // Таймаут: если за 8 сек группа не сформировалась — hotspot
         val timeout = Runnable {
@@ -348,6 +350,7 @@ class QrShareActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         if (!AtomController.transferActive && !FileReceiver.isBusy) {
             try { AtomController.closeHotspot() } catch (_: Exception) {}
+            try { AtomController.closeQrP2pChannel() } catch (_: Exception) {}
         }
         // B194: НЕ resume — FileReceiverService ещё использует P2P (axiom#225)
         try {

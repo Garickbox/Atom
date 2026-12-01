@@ -231,6 +231,7 @@ class FileReceiverService : Service() {
         try { AtomController.setTransferActive(false) } catch (_: Exception) {}
         if (!AtomController.nfcFlowActive && !AtomController.transferActive && !FileReceiver.isBusy) {
             try { AtomController.closeHotspot() } catch (_: Exception) {}
+            try { AtomController.closeQrP2pChannel() } catch (_: Exception) {}
         }
         // B233 axiom#442: НЕТ P2P cleanup тут! FileReceiverService = FGS per file.
         // onDestroy вызывается после КАЖДОГО файла → forgetAllGroups убьёт P2P
