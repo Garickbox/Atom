@@ -5,7 +5,11 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import com.garickbox.atom.databinding.ActivitySettingsBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.mesh.core.InAppLogger
 import com.mesh.core.CompactLog
 
@@ -26,14 +30,7 @@ class SettingsActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         b.toolbar.setNavigationOnClickListener { finish() }
 
-        // B105: batteryValue.text — статус whitelist (пустая строка в XML)
-        try {
-            val wl = BatteryOptimizationHelper.isWhitelisted(this)
-            b.batteryValue.text = if (wl) "✅ Разрешено" else "⚠️ Ограничено"
-            b.batteryValue.setTextColor(if (wl)
-                android.graphics.Color.parseColor("#2E7D32")
-            else android.graphics.Color.parseColor("#F57C00"))
-        } catch (_: Exception) {}
+        refreshStatusRows()
 
         // B94: battery row — статус + кнопка "Разрешить" если не whitelisted
         b.batteryRow.setOnClickListener {
@@ -61,31 +58,35 @@ class SettingsActivity : AppCompatActivity() {
         b.myIdValue.text = AtomController.myId.take(8) + "…"
 
         b.forceUpdateRow.setOnClickListener {
-            // B120: forceUpdate = переустановка из скачанного APK, БЕЗ fallback на check
-            UpdateChecker.setForceReinstall(true)
-            try {
-                val ready = UpdateChecker.findDownloadedApk(this)
-                if (ready != null) {
-                    androidx.appcompat.app.AlertDialog.Builder(this)
-                        .setTitle("Переустановить")
-                        .setMessage("Найден " + ready.name + ". Установить заново?")
-                        .setPositiveButton("Установить") { _, _ ->
-                            try {
-                                UpdateChecker.installApkFromUriPublic(this, ready.uri)
-                            } catch (e: Exception) {
-                                android.widget.Toast.makeText(this,
-                                    "Ошибка: " + e.message, android.widget.Toast.LENGTH_LONG).show()
+            lifecycleScope.launch {
+                UpdateChecker.setForceReinstall(true)
+                try {
+                    val ready = withContext(Dispatchers.IO) {
+                        UpdateChecker.findDownloadedApk(this@SettingsActivity)
+                    }
+                    if (isFinishing || isDestroyed) return@launch
+                    if (ready != null) {
+                        androidx.appcompat.app.AlertDialog.Builder(this@SettingsActivity)
+                            .setTitle("Переустановить")
+                            .setMessage("Найден " + ready.name + ". Установить заново?")
+                            .setPositiveButton("Установить") { _, _ ->
+                                try {
+                                    UpdateChecker.installApkFromUriPublic(this@SettingsActivity, ready.uri)
+                                } catch (e: Exception) {
+                                    android.widget.Toast.makeText(this@SettingsActivity,
+                                        "Ошибка: " + e.message, Toast.LENGTH_LONG).show()
+                                }
                             }
-                        }
-                        .setNegativeButton("Отмена", null)
-                        .show()
-                } else {
-                    android.widget.Toast.makeText(this,
-                        "Нет скачанного APK — нажми 🔄 в тулбаре",
-                        android.widget.Toast.LENGTH_LONG).show()
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    } else {
+                        android.widget.Toast.makeText(this@SettingsActivity,
+                            "Нет скачанного APK — нажми 🔄 в тулбаре",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                } finally {
+                    UpdateChecker.setForceReinstall(false)
                 }
-            } finally {
-                UpdateChecker.setForceReinstall(false)
             }
         }
 
@@ -156,6 +157,7 @@ class SettingsActivity : AppCompatActivity() {
                     .setMessage(peer.mac)
                     .setPositiveButton("Удалить") { _, _ ->
                         AtomController.removeKnownP2pPeer(peer.mac)
+                        refreshStatusRows()
                         showPeersDialog()
                     }
                     .setNegativeButton("Отмена", null)
@@ -163,6 +165,23 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setPositiveButton("Закрыть", null)
             .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatusRows()
+    }
+
+    private fun refreshStatusRows() {
+        try {
+            val wl = BatteryOptimizationHelper.isWhitelisted(this)
+            b.batteryValue.text = if (wl) "✅ Разрешено" else "⚠️ Ограничено"
+            b.batteryValue.setTextColor(if (wl)
+                android.graphics.Color.parseColor("#2E7D32")
+            else android.graphics.Color.parseColor("#F57C00"))
+        } catch (_: Exception) {}
+        b.nameValue.text = AtomController.myName.ifBlank { "(не задано)" }
+        b.peersCount.text = AtomController.getKnownP2pPeers().size.toString()
     }
 
     private fun ago(ts: Long): String {

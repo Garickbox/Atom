@@ -32,12 +32,71 @@ object WifiNetworkConnector {
     @Volatile private var activeCb: ConnectivityManager.NetworkCallback? = null
     @Volatile private var activeCm: ConnectivityManager? = null
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    private fun escapeQrField(value: String): String =
+        value.replace("\\", "\\\\")
+            .replace(";", "\\;")
+            .replace(":", "\\:")
+            .replace(",", "\\,")
+
+    private fun unescapeQrField(value: String): String {
+        val sb = StringBuilder(value.length)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch == '\\' && i + 1 < value.length) {
+                val next = value[i + 1]
+                if (next == '\\' || next == ';' || next == ':' || next == ',') {
+                    sb.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun splitQrTokens(body: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var i = 0
+        while (i < body.length) {
+            val ch = body[i]
+            if (ch == '\\' && i + 1 < body.length) {
+                cur.append(ch).append(body[i + 1])
+                i += 2
+            } else if (ch == ';') {
+                if (cur.isNotEmpty()) {
+                    out.add(cur.toString())
+                    cur.setLength(0)
+                }
+                i++
+            } else {
+                cur.append(ch)
+                i++
+            }
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString())
+        return out
+    }
+
+    fun formatQrWifi(ssid: String, passphrase: String, ip: String): String =
+        "WIFI:T:WPA;S:${escapeQrField(ssid)};P:${escapeQrField(passphrase)};IP:${escapeQrField(ip)};;"
 
     fun parseQrWifi(raw: String): QrWifiCredentials? {
-        val parts = raw.split(";").mapNotNull { token ->
+        val trimmed = raw.trim()
+        val body = if (trimmed.startsWith("WIFI:", ignoreCase = true)) {
+            trimmed.substring(5)
+        } else {
+            trimmed
+        }
+        val parts = splitQrTokens(body).mapNotNull { token ->
             val idx = token.indexOf(':')
-            if (idx <= 0) null else token.substring(0, idx) to token.substring(idx + 1)
+            if (idx <= 0) null
+            else token.substring(0, idx).uppercase() to unescapeQrField(token.substring(idx + 1))
         }.toMap()
         val ssid = parts["S"] ?: ""
         val pass = parts["P"] ?: ""

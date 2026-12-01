@@ -51,15 +51,17 @@ class FileBrowserActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!TvHelper.isTv(this)) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        setContent { MaterialTheme { BrowserUi() } }
+        setContent { AtomTheme { BrowserUi() } }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun BrowserUi() {
         var cats by remember { mutableStateOf<List<Category>>(emptyList()) }
+        var isLoading by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
             cats = withContext(Dispatchers.IO) { loadCategories() }
+            isLoading = false
         }
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
@@ -102,12 +104,17 @@ class FileBrowserActivity : AppCompatActivity() {
                     )
                 }
             ) { pad ->
-                LazyColumn(
-                    contentPadding = PaddingValues(8.dp),
-                    modifier = Modifier.fillMaxSize().padding(pad)
-                ) {
-                    items(cats) { cat ->
-                        CategoryRow(cat) { onCategoryTap(cat) }
+                Column(Modifier.fillMaxSize().padding(pad)) {
+                    if (isLoading) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    LazyColumn(
+                        contentPadding = PaddingValues(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(cats) { cat ->
+                            CategoryRow(cat) { onCategoryTap(cat) }
+                        }
                     }
                 }
             }

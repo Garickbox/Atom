@@ -122,7 +122,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         composeRoot.setContent {
-            MaterialTheme {
+            AtomTheme {
                 MainScreen(isTv = isTv(), actions = buildMainActions())
             }
         }
@@ -149,12 +149,19 @@ class MainActivity : AppCompatActivity() {
             try { startActivity(Intent(this, HistoryActivity::class.java)) } catch (_: Exception) {}
         },
         onPeerForget = { peer ->
-            try { AtomController.removeKnownP2pPeer(peer.mac) } catch (_: Exception) {}
+            try { AtomController.forgetPeer(peer) } catch (_: Exception) {}
             Toast.makeText(this, "Забыто: ${peer.name}", Toast.LENGTH_SHORT).show()
         },
         onTransferAction = { action ->
             try { com.mesh.core.InAppLogger.user("tap:Transfer action=" + action) } catch (_: Exception) {}
-            sendActionToSender(action)
+            handleTransferAction(action)
+        },
+        onInstallUpdate = { apkUri ->
+            try {
+                UpdateChecker.installApkFromUriPublic(this, android.net.Uri.parse(apkUri))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+            }
         },
         onMenuAction = { name ->
             when (name) {
@@ -384,6 +391,28 @@ class MainActivity : AppCompatActivity() {
         if (missing.isEmpty()) { permissionAsked = true; return }
         permissionAsked = true
         permissionLauncher.launch(missing.toTypedArray())
+    }
+
+    private fun handleTransferAction(action: String) {
+        val state = AtomController.transferState.value
+        if (state is TransferState.Failed && action == TransferNotification.ACTION_CANCEL) {
+            AtomController.transferState.value = TransferState.Idle
+            return
+        }
+        if (state is TransferState.Running && state.isReceiver) {
+            if (action == TransferNotification.ACTION_CANCEL) {
+                try {
+                    val i = Intent(this, FileReceiverService::class.java).apply {
+                        this.action = FileReceiverService.ACTION_CANCEL_RECEIVE
+                    }
+                    androidx.core.content.ContextCompat.startForegroundService(this, i)
+                } catch (e: Exception) {
+                    InAppLogger.err("MainActivity", "cancel receive: ${e.message}")
+                }
+            }
+            return
+        }
+        sendActionToSender(action)
     }
 
     private fun sendActionToSender(action: String) {

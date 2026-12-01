@@ -38,7 +38,7 @@ class PickPeerActivity : AppCompatActivity() {
             android.widget.Toast.makeText(this, "Плейлист пуст", android.widget.Toast.LENGTH_SHORT).show()
             finish(); return
         }
-        setContent { MaterialTheme { PickPeerUi() } }
+        setContent { AtomTheme { PickPeerUi() } }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)

@@ -141,7 +141,7 @@ class ShareTargetActivity : AppCompatActivity() {
             }
         }
         root.setContent {
-            MaterialTheme {
+            AtomTheme {
                 ShareTargetScreen(
                     uris = uris,
                     livePeers = livePeersState.value,

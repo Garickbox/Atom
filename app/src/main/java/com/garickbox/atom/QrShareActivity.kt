@@ -296,7 +296,7 @@ class QrShareActivity : AppCompatActivity() {
         val displayPass = if (TvHelper.isTv(this)) pass else "••••••••"
         infoText.text = "SSID: $ssid\nПароль: $displayPass\nIP: $ip\nРежим: $mode"
 
-        val qrText = "WIFI:T:WPA;S:$ssid;P:$pass;IP:$ip;;"
+        val qrText = WifiNetworkConnector.formatQrWifi(ssid, pass, ip)
         // B102b: динамический размер по qrImage.width (phone ~400dp / TV ~1000dp)
         qrImage.post {
             try {

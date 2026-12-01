@@ -84,14 +84,17 @@ class FileListActivity : AppCompatActivity() {
         // B184c: reset search + sort mode default
         searchQuery = ""
         sortMode = if (currentMode == "tree" || currentMode == "direct") "name" else "date"
-        setContent { MaterialTheme { ListUi() } }
+        setContent { AtomTheme { ListUi() } }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun ListUi() {
+        var isLoading by remember { mutableStateOf(true) }
         LaunchedEffect(reloadTrigger) {
+            isLoading = true
             items = withContext(Dispatchers.IO) { loadItems() }
+            isLoading = false
         }
         var searchResults by remember { mutableStateOf<List<Row>>(emptyList()) }
         LaunchedEffect(items, searchQuery, currentMode, currentParentId) {
@@ -197,6 +200,9 @@ class FileListActivity : AppCompatActivity() {
                         singleLine = true,
                         textStyle = LocalTextStyle.current.copy(fontSize = 14.sp)
                     )
+                }
+                if (isLoading) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 80.dp)) {
                     items(sorted) { row -> RowUi(row) }
@@ -354,106 +360,63 @@ class FileListActivity : AppCompatActivity() {
     }
 
     private fun showFolderSheet(row: Row) {
-        val (count, size) = folderStats(row)
-        val stats = "$count файлов · ${fmtBytes(size)}"
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("📁 ${row.name}\n$stats")
-            .setItems(arrayOf(
-                "☑️  Выбрать файлы (плоско)",
-                "📁  Добавить папку (со структурой)"
-            )) { _, which ->
-                when (which) {
-                    0 -> addFolderToPlaylist(row, withPrefix = false)
-                    1 -> addFolderToPlaylist(row, withPrefix = true)
-                }
-            }
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("📁 ${row.name}")
+            .setMessage("Подсчитываю файлы…")
+            .setNegativeButton("Отмена", null)
             .show()
-    }
-
-    private fun folderStats(row: Row): Pair<Int, Long> {
-        // B185c: direct → File.walkTopDown с size
-        if (currentMode == "direct") {
-            var n = 0; var sz = 0L
-            try {
-                java.io.File(row.docId).walkTopDown().filter { it.isFile }.forEach { n++; sz += it.length() }
-            } catch (_: Exception) {}
-            return n to sz
-        }
-        val treeUri = currentTreeUri ?: return 0 to 0L
-        var n = 0; var sz = 0L
-        fun walk(parentId: String) {
-            try {
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
-                contentResolver.query(childrenUri, arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { c ->
-                    while (c.moveToNext()) {
-                        val id = c.getString(0) ?: continue
-                        val mime = c.getString(1) ?: ""
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(id)
-                        else { n++; sz += if (c.isNull(2)) 0L else c.getLong(2) }
+        lifecycleScope.launch {
+            val stats = withContext(Dispatchers.IO) {
+                PlaylistFolderHelper.collectFolderStats(
+                    ctx = this@FileListActivity,
+                    isDirect = (currentMode == "direct"),
+                    treeUri = currentTreeUri,
+                    docId = row.docId
+                )
+            }
+            if (isFinishing || isDestroyed || !dlg.isShowing) return@launch
+            dlg.dismiss()
+            val statsText = "${stats.fileCount} ${AtomFormat.pluralFiles(stats.fileCount)} · ${AtomFormat.bytes(stats.totalBytes)}"
+            androidx.appcompat.app.AlertDialog.Builder(this@FileListActivity)
+                .setTitle("📁 ${row.name}\n$statsText")
+                .setItems(arrayOf(
+                    "☑️  Выбрать файлы (плоско)",
+                    "📁  Добавить папку (со структурой)"
+                )) { _, which ->
+                    when (which) {
+                        0 -> addFolderToPlaylist(row, withPrefix = false)
+                        1 -> addFolderToPlaylist(row, withPrefix = true)
                     }
                 }
-            } catch (_: Exception) {}
+                .show()
         }
-        walk(row.docId)
-        return n to sz
     }
 
     private fun addFolderToPlaylist(row: Row, withPrefix: Boolean) {
         val modeLabel = if (withPrefix) "со структурой" else "плоско"
-        // B185c: direct → File API
-        if (currentMode == "direct") {
-            var directAdded = 0
-            try {
-                val base = java.io.File(row.docId)
-                base.walkTopDown().filter { it.isFile }.forEach { f ->
-                    val relFile = f.relativeTo(base).path.replace("\\", "/")
-                    val rel = if (withPrefix) row.name + "/" + relFile else relFile
-                    if (PlaylistManager.add(PlaylistManager.Item(
-                        uri = Uri.fromFile(f), name = f.name, sizeBytes = f.length(),
-                        relativePath = rel, source = "direct", packageName = null)))
-                        directAdded++
-                }
-            } catch (e: Exception) {
-                InAppLogger.err("FileList", "addFolderDirect: ${e.message}")
+        lifecycleScope.launch {
+            val collected = withContext(Dispatchers.IO) {
+                PlaylistFolderHelper.collectFolderItems(
+                    ctx = this@FileListActivity,
+                    isDirect = (currentMode == "direct"),
+                    treeUri = currentTreeUri,
+                    docId = row.docId,
+                    folderName = row.name,
+                    sourceMode = currentMode,
+                    withPrefix = withPrefix
+                )
             }
-            android.widget.Toast.makeText(this, "Добавлено $directAdded файлов из ${row.name} ($modeLabel)", android.widget.Toast.LENGTH_SHORT).show()
-            return
+            if (isFinishing || isDestroyed) return@launch
+            var added = 0
+            for (item in collected) {
+                if (PlaylistManager.add(item)) added++
+            }
+            android.widget.Toast.makeText(
+                this@FileListActivity,
+                "Добавлено $added файлов из ${row.name} ($modeLabel)",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
         }
-        val treeUri = currentTreeUri ?: return
-        var added = 0
-        fun walk(parentId: String, path: String) {
-            try {
-                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
-                contentResolver.query(childrenUri, arrayOf(
-                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_MIME_TYPE,
-                    DocumentsContract.Document.COLUMN_SIZE), null, null, null)?.use { c ->
-                    while (c.moveToNext()) {
-                        val id = c.getString(0) ?: continue
-                        val name = c.getString(1) ?: continue
-                        val mime = c.getString(2) ?: ""
-                        val size = if (c.isNull(3)) 0L else c.getLong(3)
-                        val rel = if (path.isBlank()) name else "$path/$name"
-                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) walk(id, rel)
-                        else {
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                            val finalRel = if (withPrefix) row.name + "/" + rel else rel
-                            if (PlaylistManager.add(PlaylistManager.Item(
-                                uri = docUri, name = name, sizeBytes = size,
-                                relativePath = finalRel, source = currentMode,
-                                packageName = null)))
-                                added++
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        walk(row.docId, "")
-        android.widget.Toast.makeText(this, "Добавлено $added файлов из ${row.name} ($modeLabel)", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun goBack() {

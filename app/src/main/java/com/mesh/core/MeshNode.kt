@@ -122,17 +122,23 @@ class MeshNode(private val ctx: Context) {
             tcpServer = null
             try { old?.close() } catch (_: Exception) {}
             recreateTcpJob = scope.launch {
-                try {
-                    kotlinx.coroutines.delay(200)
+                val delays = longArrayOf(200L, 350L, 500L)
+                for (attempt in delays.indices) {
+                    kotlinx.coroutines.delay(delays[attempt])
                     if (!isRunning) return@launch
-                    val fresh = ServerSocket().apply {
-                        reuseAddress = true
-                        bind(InetSocketAddress(PORT))
+                    try {
+                        val fresh = ServerSocket().apply {
+                            reuseAddress = true
+                            bind(InetSocketAddress(PORT))
+                        }
+                        tcpServer = fresh
+                        InAppLogger.nfc("MeshNode", "B239: tcp server recreated (port ${PORT}, try=${attempt + 1})")
+                        return@launch
+                    } catch (e: Exception) {
+                        if (isRunning) {
+                            InAppLogger.err("MeshNode", "recreateTcpServer try=${attempt + 1}: ${e.message}")
+                        }
                     }
-                    tcpServer = fresh
-                    InAppLogger.nfc("MeshNode", "B239: tcp server recreated (port ${PORT})")
-                } catch (e: Exception) {
-                    if (isRunning) InAppLogger.err("MeshNode", "B239 recreateTcpServer async: ${e.message}")
                 }
             }
         } catch (e: Exception) {

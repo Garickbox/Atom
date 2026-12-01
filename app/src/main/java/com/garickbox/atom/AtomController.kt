@@ -296,6 +296,25 @@ object AtomController {
         }
     }
 
+    /** Удалить устройство как из списка живых UDP/LAN пиров, так и из истории P2P MAC. */
+    fun forgetPeer(peer: Peer) {
+        if (peer.mac.isNotBlank()) {
+            removeKnownP2pPeer(peer.mac)
+        }
+        peers.update { list ->
+            list.filterNot {
+                (peer.id.isNotBlank() && it.id == peer.id) ||
+                    (peer.ip.isNotBlank() && it.ip == peer.ip) ||
+                    (peer.mac.isNotBlank() && it.mac == peer.mac)
+            }
+        }
+        val lp = lastPeer
+        if (lp != null && ((peer.id.isNotBlank() && lp.id == peer.id) || (peer.ip.isNotBlank() && lp.ip == peer.ip))) {
+            lastPeer = null
+        }
+        InAppLogger.d("AtomController", "forgetPeer: ${peer.name} (${peer.ip})")
+    }
+
     fun hasName(): Boolean = myName.isNotBlank()
 
 
@@ -333,6 +352,25 @@ object AtomController {
     }
 
     private fun subnetBroadcastIp(): String? {
+        try {
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces()
+            if (ifaces != null) {
+                while (ifaces.hasMoreElements()) {
+                    val nif = ifaces.nextElement()
+                    if (!nif.isUp || nif.isLoopback) continue
+                    for (ia in nif.interfaceAddresses) {
+                        val addr = ia.address
+                        val bcast = ia.broadcast
+                        if (addr is java.net.Inet4Address && bcast != null && !bcast.isAnyLocalAddress) {
+                            val host = bcast.hostAddress
+                            if (!host.isNullOrBlank()) return host
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            InAppLogger.d("AtomController", "nic broadcast fallback: ${e.message}")
+        }
         return try {
             val wm = appCtx?.getSystemService(Context.WIFI_SERVICE)
                 as? android.net.wifi.WifiManager ?: return null
