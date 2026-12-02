@@ -68,19 +68,27 @@ object ApkSignatureVerifier {
         }
     }
 
-    fun verifySignature(ctx: Context, apk: File): Boolean {
+    private enum class SigCheck { MATCH, MISMATCH, UNREADABLE }
+
+    private fun checkSignature(ctx: Context, apk: File): SigCheck {
         return try {
             val pm = ctx.packageManager
             val flags = if (Build.VERSION.SDK_INT >= 28) {
-                PackageManager.GET_SIGNING_CERTIFICATES
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
             } else {
                 @Suppress("DEPRECATION")
                 PackageManager.GET_SIGNATURES
             }
-            val pkgInfo = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+            val pkgInfo = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageArchiveInfo(apk.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(apk.absolutePath, flags)
+            } ?: return SigCheck.UNREADABLE
             if (pkgInfo.packageName != ctx.packageName) {
                 InAppLogger.err("ApkVerify", "APK pkg mismatch: ${pkgInfo.packageName}")
-                return false
+                return SigCheck.MISMATCH
             }
             val curInfo = if (Build.VERSION.SDK_INT >= 33) {
                 pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
@@ -91,7 +99,10 @@ object ApkSignatureVerifier {
             fun sigHashes(pi: PackageInfo): Set<String> {
                 val md = MessageDigest.getInstance("SHA-256")
                 val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= 28) {
-                    pi.signingInfo?.apkContentsSigners
+                    pi.signingInfo?.let { info ->
+                        if (info.hasMultipleSigners()) info.apkContentsSigners
+                        else info.signingCertificateHistory
+                    } ?: @Suppress("DEPRECATION") pi.signatures
                 } else {
                     @Suppress("DEPRECATION")
                     pi.signatures
@@ -102,19 +113,26 @@ object ApkSignatureVerifier {
             }
             val a = sigHashes(pkgInfo)
             val b = sigHashes(curInfo)
-            val ok = a.isNotEmpty() && b.isNotEmpty() && a.any { it in b }
-            if (!ok) InAppLogger.err("ApkVerify", "APK signing certificate mismatch")
-            ok
+            if (a.isEmpty() || b.isEmpty()) {
+                InAppLogger.d("ApkVerify", "sigs empty (archive=${a.size}, installed=${b.size}) — delegate to system installer")
+                return SigCheck.UNREADABLE
+            }
+            if (a.any { it in b }) SigCheck.MATCH else {
+                InAppLogger.err("ApkVerify", "APK signing cert mismatch (${a.first().take(12)} vs ${b.first().take(12)})")
+                SigCheck.MISMATCH
+            }
         } catch (e: Exception) {
-            InAppLogger.err("ApkVerify", "verifySignature error: ${e.message}")
-            false
+            InAppLogger.err("ApkVerify", "checkSignature error: ${e.message}")
+            SigCheck.UNREADABLE
         }
     }
 
+    fun verifySignature(ctx: Context, apk: File): Boolean = checkSignature(ctx, apk) == SigCheck.MATCH
+
     fun installApk(ctx: Context, apk: File) {
         try {
-            if (!verifySignature(ctx, apk)) {
-                showToast(ctx, "Ошибка проверки подписи APK")
+            if (checkSignature(ctx, apk) == SigCheck.MISMATCH) {
+                showToast(ctx, "Подпись APK не совпадает — удалите старый Атом и установите новый из Загрузок")
                 return
             }
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)
