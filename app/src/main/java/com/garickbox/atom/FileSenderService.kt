@@ -632,7 +632,7 @@ class FileSenderService : Service() {
         currentJob?.cancel()
         if (AtomController.transferState.value is TransferState.Running) {
             AtomController.transferState.value = TransferState.Failed(
-                "timeout", lastPeerName, pausedName ?: "—", "Истекло время работы сервиса"
+                "timeout", lastPeerName, pausedName ?: "—", "Истекло время работы сервиса", lastPeerIp, ""
             )
         }
         stopSelf(startId)
