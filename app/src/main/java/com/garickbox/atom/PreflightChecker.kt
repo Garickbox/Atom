@@ -38,9 +38,14 @@ object PreflightChecker {
                 "Выключен — поиск устройств не работает"))
         }
 
-        if (!LocationHelper.isEnabled(ctx)) {
-            list.add(Issue(Id.LOCATION, "Геолокация",
-                "Нужна Android для сканирования Wi-Fi"))
+        val skipLocationCheck = TvHelper.isTv(ctx) && Build.VERSION.SDK_INT >= 33
+        if (!skipLocationCheck && !LocationHelper.isEnabled(ctx)) {
+            val hint = if (Build.VERSION.SDK_INT >= 33) {
+                "Включите геолокацию, если устройство не находится по Wi-Fi Direct"
+            } else {
+                "Нужна Android для сканирования Wi-Fi"
+            }
+            list.add(Issue(Id.LOCATION, "Геолокация", hint))
         }
 
         return list

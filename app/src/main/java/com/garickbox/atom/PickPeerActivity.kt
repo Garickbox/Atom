@@ -44,6 +44,7 @@ class PickPeerActivity : AppCompatActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun PickPeerUi() {
+        val isTv = remember { TvHelper.isTv(this@PickPeerActivity) }
         val peers by AtomController.peers.collectAsState()
         val live = peers.filter { System.currentTimeMillis() - it.lastSeenMs < 30_000L }
         val itemCount = PlaylistManager.count
@@ -59,7 +60,11 @@ class PickPeerActivity : AppCompatActivity() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
-                    navigationIcon = { IconButton(onClick = { finish() }) { Text("←", fontSize = 22.sp) } }
+                    navigationIcon = {
+                        IconButton(onClick = { finish() }, modifier = Modifier.tvFocusable(isTv, RoundedCornerShape(12.dp))) {
+                            Text("←", fontSize = 22.sp)
+                        }
+                    }
                 )
             }
         ) { pad ->
@@ -70,7 +75,7 @@ class PickPeerActivity : AppCompatActivity() {
                             color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp))
                     }
                     items(live) { peer ->
-                        PeerRow(peer) { sendToLivePeer(peer) }
+                        PeerRow(peer, isTv = isTv) { sendToLivePeer(peer) }
                     }
                 }
                 item {
@@ -79,22 +84,22 @@ class PickPeerActivity : AppCompatActivity() {
                         color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp))
                 }
                 item {
-                    ActionRow("📱", "NFC-касание", "приложи телефоны") { sendViaNfc() }
+                    ActionRow("📱", "NFC-касание", "приложи телефоны", isTv = isTv) { sendViaNfc() }
                 }
                 item {
-                    ActionRow("🔍", "Сканировать QR", "отправить по QR") { sendViaQr() }
+                    ActionRow("🔍", "Сканировать QR", "отправить по QR", isTv = isTv) { sendViaQr() }
                 }
                 item {
-                    ActionRow("📶", "Wi-Fi Direct", "без роутера, 5 GHz") { sendViaWifiDirect() }
+                    ActionRow("📶", "Wi-Fi Direct", "без роутера, 5 GHz", isTv = isTv) { sendViaWifiDirect() }
                 }
             }
         }
     }
 
     @Composable
-    private fun PeerRow(peer: Peer, onClick: () -> Unit) {
+    private fun PeerRow(peer: Peer, isTv: Boolean = false, onClick: () -> Unit) {
         Card(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(onClick = onClick),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).tvFocusable(isTv, RoundedCornerShape(14.dp)).clickable(onClick = onClick),
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
@@ -110,9 +115,9 @@ class PickPeerActivity : AppCompatActivity() {
     }
 
     @Composable
-    private fun ActionRow(icon: String, title: String, subtitle: String, onClick: () -> Unit) {
+    private fun ActionRow(icon: String, title: String, subtitle: String, isTv: Boolean = false, onClick: () -> Unit) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().tvFocusable(isTv, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(icon, fontSize = 26.sp, modifier = Modifier.size(36.dp))

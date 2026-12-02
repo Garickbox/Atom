@@ -178,18 +178,23 @@ class WifiDirectManager(private val ctx: Context) {
     }
 
     @Volatile private var lastPeerKey: String = ""
+    @Volatile private var lastHadPeers: Boolean = false
 
     @SuppressLint("MissingPermission")
     private fun requestPeers() {
         try {
             manager?.requestPeers(channel) { list ->
                 val peers = list?.deviceList?.toList() ?: emptyList()
-                // B22-log: логировать ВСЕГДА (не только при смене) — иначе "0" невидим
                 InAppLogger.nfc("WifiDirect",
                     "requestPeers → ${peers.size}: ${peers.map { "${it.deviceName}/${it.deviceAddress}/${it.status}" }}")
                 if (peers.isNotEmpty()) {
+                    lastHadPeers = true
                     onPeersChanged?.invoke(peers)
                     persistentOnPeersChanged?.invoke(peers)
+                } else if (lastHadPeers) {
+                    lastHadPeers = false
+                    onPeersChanged?.invoke(emptyList())
+                    persistentOnPeersChanged?.invoke(emptyList())
                 }
             }
         } catch (e: Exception) {
@@ -600,6 +605,10 @@ class WifiDirectManager(private val ctx: Context) {
     private fun doDiscoverTick() {
         if (suppressDiscover) {
             InAppLogger.nfc("WifiDirect", "B141: skip discover — transfer active")
+            return
+        }
+        if (lastGroupValid && (System.currentTimeMillis() - lastGroupAt) < 30_000L) {
+            InAppLogger.nfc("WifiDirect", "skip discover — active group setup")
             return
         }
         try {

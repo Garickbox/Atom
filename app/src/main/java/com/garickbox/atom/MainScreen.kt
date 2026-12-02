@@ -62,6 +62,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -87,6 +89,7 @@ data class MainActions(
     val onAcceptTvClick: () -> Unit,
     val onTvSettingsClick: () -> Unit,
     val onInstallUpdate: (String) -> Unit = {},
+    val onShowQrTvClick: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +98,14 @@ fun MainScreen(isTv: Boolean, actions: MainActions) {
     val peers by AtomController.peers.collectAsState()
     val transfer by AtomController.transferState.collectAsState()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var receiveActive by remember { mutableStateOf(WidgetReceiveService.isActive) }
+    var tvRemainSec by remember {
+        mutableLongStateOf(
+            if (WidgetReceiveService.isActive) {
+                ((WidgetReceiveService.activeUntil - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            } else 0L
+        )
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -103,15 +114,27 @@ fun MainScreen(isTv: Boolean, actions: MainActions) {
         }
     }
 
+    LaunchedEffect(isTv) {
+        if (!isTv) return@LaunchedEffect
+        while (true) {
+            val active = WidgetReceiveService.isActive
+            receiveActive = active
+            tvRemainSec = if (active) {
+                ((WidgetReceiveService.activeUntil - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            } else 0L
+            delay(1_000L)
+        }
+    }
+
     val live = remember(peers, nowMs) {
         peers.filter { nowMs - it.lastSeenMs < 5 * 60_000L && it.name.isNotBlank() }
             .sortedByDescending { it.lastSeenMs }
     }
 
-    // B208.2: auto-dismiss Success через 3.5с -> Idle
-    LaunchedEffect(transfer) {
+    // B208.2: auto-dismiss Success через 3.5с (6с на TV для кнопки История) -> Idle
+    LaunchedEffect(transfer, isTv) {
         if (transfer is TransferState.Success) {
-            delay(3500L)
+            delay(if (isTv) 6000L else 3500L)
             if (AtomController.transferState.value is TransferState.Success) {
                 AtomController.transferState.value = TransferState.Idle
             }
@@ -143,13 +166,21 @@ fun MainScreen(isTv: Boolean, actions: MainActions) {
             item { Spacer(Modifier.height(4.dp)) }
 
             if (transfer !is TransferState.Idle) {
-                item { TransferCard(transfer, actions) }
+                item { TransferCard(transfer, actions, isTv = isTv) }
             }
 
             if (isTv) {
                 item {
                     TvAcceptPanel(
-                        onAcceptClick = actions.onAcceptTvClick,
+                        deviceName = AtomController.myName.ifBlank { "TV" },
+                        receiveActive = receiveActive,
+                        remainSec = tvRemainSec,
+                        onAcceptClick = {
+                            actions.onAcceptTvClick()
+                            receiveActive = !receiveActive
+                            tvRemainSec = if (receiveActive) WidgetReceiveService.DURATION_MS / 1000L else 0L
+                        },
+                        onShowQrClick = actions.onShowQrTvClick,
                         onSendClick = actions.onFabClick,
                         onSettingsClick = actions.onTvSettingsClick
                     )
@@ -199,7 +230,7 @@ fun MainScreen(isTv: Boolean, actions: MainActions) {
                 item { EmptyPeersCard() }
             } else {
                 items(live, key = { it.id.ifBlank { it.ip } }) { peer ->
-                    PeerCard(peer = peer, nowMs = nowMs) { peerSheetFor = peer }
+                    PeerCard(peer = peer, nowMs = nowMs, isTv = isTv) { peerSheetFor = peer }
                 }
             }
 
@@ -245,7 +276,10 @@ private fun MainTopBar(isTv: Boolean, actions: MainActions) {
                 }
             }
             Box {
-                IconButton(onClick = { menuOpen = true }) { Text("⋮", fontSize = 22.sp) }
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.tvFocusable(isTv, CircleShape)
+                ) { Text("⋮", fontSize = 22.sp) }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     if (isTv) {
                         DropdownMenuItem(
@@ -378,27 +412,90 @@ private fun HeroBlock(
 
 @Composable
 private fun TvAcceptPanel(
+    deviceName: String,
+    receiveActive: Boolean,
+    remainSec: Long,
     onAcceptClick: () -> Unit,
+    onShowQrClick: () -> Unit,
     onSendClick: () -> Unit,
     onSettingsClick: () -> Unit,
 ) {
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        try { primaryFocus.requestFocus() } catch (_: Exception) {}
+    }
+    val timerLabel = if (receiveActive && remainSec > 0) {
+        " (${remainSec / 60}:%02d)".format(remainSec % 60)
+    } else ""
+
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("📺 Атом · TV", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (receiveActive) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    if (receiveActive) "📺 $deviceName · приём активен$timerLabel"
+                    else "📺 $deviceName · P2P готов",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (receiveActive) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
             Spacer(Modifier.height(16.dp))
-            Button(onClick = onAcceptClick, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
-                Text("📥  Принять 10 мин", fontSize = 18.sp)
+            Button(
+                onClick = onAcceptClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .focusRequester(primaryFocus)
+                    .tvFocusable(true, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    if (receiveActive) "⏹  Остановить приём$timerLabel" else "📥  Принять 10 мин",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
             Spacer(Modifier.height(12.dp))
-            Button(onClick = onSendClick, modifier = Modifier.fillMaxWidth().height(64.dp), shape = RoundedCornerShape(16.dp)) {
-                Text("📂  Отправить файлы", fontSize = 18.sp)
+            FilledTonalButton(
+                onClick = onShowQrClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .tvFocusable(true, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("📱  Показать QR для телефона", fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = onSettingsClick, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
+            FilledTonalButton(
+                onClick = onSendClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .tvFocusable(true, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text("📂  Отправить файлы", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onSettingsClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .tvFocusable(true, RoundedCornerShape(16.dp)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
                 Text("⚙️  Настройки", fontSize = 16.sp)
             }
         }
@@ -429,7 +526,7 @@ private fun EmptyPeersCard() {
 }
 
 @Composable
-private fun PeerCard(peer: Peer, nowMs: Long, onClick: () -> Unit) {
+private fun PeerCard(peer: Peer, nowMs: Long, isTv: Boolean = false, onClick: () -> Unit) {
     val isLive = nowMs - peer.lastSeenMs < 30_000L
     val ago = AtomFormat.ago(peer.lastSeenMs, nowMs)
     val bandLabel = if (peer.mac.isNotBlank()) "P2P" else "LAN"
@@ -438,6 +535,7 @@ private fun PeerCard(peer: Peer, nowMs: Long, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusable(isTv, RoundedCornerShape(18.dp))
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
@@ -527,7 +625,7 @@ private fun PulsingDot(active: Boolean) {
 }
 
 @Composable
-private fun TransferCard(state: TransferState, actions: MainActions) {
+private fun TransferCard(state: TransferState, actions: MainActions, isTv: Boolean = false) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -546,11 +644,11 @@ private fun TransferCard(state: TransferState, actions: MainActions) {
         ) {
             Column(Modifier.padding(16.dp)) {
                 when (state) {
-                    is TransferState.Running -> RunningBlock(state, actions)
-                    is TransferState.Paused -> PausedBlock(state, actions)
-                    is TransferState.Success -> SuccessBlock(state)
-                    is TransferState.Failed -> FailedBlock(state, actions)
-                    is TransferState.UpdatePending -> UpdateBlock(state, actions)
+                    is TransferState.Running -> RunningBlock(state, actions, isTv = isTv)
+                    is TransferState.Paused -> PausedBlock(state, actions, isTv = isTv)
+                    is TransferState.Success -> SuccessBlock(state, actions, isTv = isTv)
+                    is TransferState.Failed -> FailedBlock(state, actions, isTv = isTv)
+                    is TransferState.UpdatePending -> UpdateBlock(state, actions, isTv = isTv)
                     else -> {}
                 }
             }
@@ -559,7 +657,7 @@ private fun TransferCard(state: TransferState, actions: MainActions) {
 }
 
 @Composable
-private fun RunningBlock(s: TransferState.Running, actions: MainActions) {
+private fun RunningBlock(s: TransferState.Running, actions: MainActions, isTv: Boolean = false) {
     val pct = if (s.bytesTotal > 0L) (s.bytesSent * 100L / s.bytesTotal).toInt().coerceIn(0, 100) else 0
     val animPct by animateFloatAsState(targetValue = pct.toFloat(), animationSpec = tween(350), label = "pct")
     val targetSpeedColor = when {
@@ -586,16 +684,25 @@ private fun RunningBlock(s: TransferState.Running, actions: MainActions) {
             )
         }
         if (!s.isReceiver) {
-            IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_PAUSE) }) {
+            IconButton(
+                onClick = { actions.onTransferAction(TransferNotification.ACTION_PAUSE) },
+                modifier = Modifier.tvFocusable(isTv, CircleShape)
+            ) {
                 Text("⏸")
             }
             if (s.fileCount > 1) {
-                IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_SKIP) }) {
+                IconButton(
+                    onClick = { actions.onTransferAction(TransferNotification.ACTION_SKIP) },
+                    modifier = Modifier.tvFocusable(isTv, CircleShape)
+                ) {
                     Text("⏭")
                 }
             }
         }
-        IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) }) {
+        IconButton(
+            onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) },
+            modifier = Modifier.tvFocusable(isTv, CircleShape)
+        ) {
             Text("✕")
         }
     }
@@ -707,11 +814,17 @@ private fun PulseEmoji(emoji: String) {
 }
 
 @Composable
-private fun PausedBlock(s: TransferState.Paused, actions: MainActions) {
+private fun PausedBlock(s: TransferState.Paused, actions: MainActions, isTv: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("⏸ Пауза · ${s.peerName}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_RESUME) }) { Text("▶") }
-        IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) }) { Text("✕") }
+        IconButton(
+            onClick = { actions.onTransferAction(TransferNotification.ACTION_RESUME) },
+            modifier = Modifier.tvFocusable(isTv, CircleShape)
+        ) { Text("▶") }
+        IconButton(
+            onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) },
+            modifier = Modifier.tvFocusable(isTv, CircleShape)
+        ) { Text("✕") }
     }
     Spacer(Modifier.height(6.dp))
     Text("📦 Файл ${s.fileIndex} из ${s.fileCount} · ${s.fileName}", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -725,35 +838,52 @@ private fun PausedBlock(s: TransferState.Paused, actions: MainActions) {
 }
 
 @Composable
-private fun SuccessBlock(s: TransferState.Success) {
+private fun SuccessBlock(s: TransferState.Success, actions: MainActions, isTv: Boolean = false) {
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(Unit) {
         try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
     }
-    Text("✅ Готово · ${s.peerName}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF10B981))
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "${s.fileCount} ${AtomFormat.pluralFiles(s.fileCount)} · ${AtomFormat.bytes(s.bytesTotal)}",
-        fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text("✅ Готово · ${s.peerName}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF10B981))
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "${s.fileCount} ${AtomFormat.pluralFiles(s.fileCount)} · ${AtomFormat.bytes(s.bytesTotal)}",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (isTv) {
+            OutlinedButton(
+                onClick = { actions.onMenuAction("history") },
+                modifier = Modifier.tvFocusable(true, RoundedCornerShape(12.dp)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("📜 История", fontSize = 13.sp)
+            }
+        }
+    }
 }
 
 @Composable
-private fun FailedBlock(s: TransferState.Failed, actions: MainActions) {
+private fun FailedBlock(s: TransferState.Failed, actions: MainActions, isTv: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("⚠️ Ошибка · ${s.peerName}", fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        IconButton(onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) }) { Text("✕") }
+        IconButton(
+            onClick = { actions.onTransferAction(TransferNotification.ACTION_CANCEL) },
+            modifier = Modifier.tvFocusable(isTv, CircleShape)
+        ) { Text("✕") }
     }
     Spacer(Modifier.height(4.dp))
     Text(s.reason, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
-private fun UpdateBlock(s: TransferState.UpdatePending, actions: MainActions) {
+private fun UpdateBlock(s: TransferState.UpdatePending, actions: MainActions, isTv: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .tvFocusable(isTv, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .clickable { actions.onInstallUpdate(s.apkUri) },
         verticalAlignment = Alignment.CenterVertically
@@ -769,6 +899,7 @@ private fun UpdateBlock(s: TransferState.UpdatePending, actions: MainActions) {
         }
         FilledTonalButton(
             onClick = { actions.onInstallUpdate(s.apkUri) },
+            modifier = Modifier.tvFocusable(isTv, RoundedCornerShape(12.dp)),
             shape = RoundedCornerShape(12.dp)
         ) {
             Text("Установить", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

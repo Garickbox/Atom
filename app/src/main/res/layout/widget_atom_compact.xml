@@ -5,13 +5,13 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:gravity="center"
-    android:padding="8dp"
+    android:padding="10dp"
     android:background="@drawable/widget_bg">
 
     <ImageView
         android:id="@+id/ring"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
+        android:layout_width="64dp"
+        android:layout_height="64dp"
         android:contentDescription="Ring" />
 
     <TextView
@@ -23,21 +23,52 @@
         android:text="Готов"
         android:textColor="#FFFFFF"
         android:textSize="11sp"
-        android:maxLines="1"
-        android:ellipsize="end" />
-
-    <TextView
-        android:id="@+id/btn_action"
-        android:layout_width="match_parent"
-        android:layout_height="36dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/widget_btn_bg"
-        android:gravity="center"
-        android:text="📥 Принять"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp"
         android:textStyle="bold"
         android:maxLines="1"
         android:ellipsize="end" />
-</LinearLayout>
 
+    <Chronometer
+        android:id="@+id/timer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="#D1FAE5"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:maxLines="1"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/btn_action"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@drawable/widget_btn_bg"
+            android:gravity="center"
+            android:text="📥 Принять"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:maxLines="1"
+            android:ellipsize="end" />
+
+        <TextView
+            android:id="@+id/btn_send"
+            android:layout_width="38dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/widget_btn_bg"
+            android:gravity="center"
+            android:text="📤"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:contentDescription="Отправить" />
+    </LinearLayout>
+</LinearLayout>

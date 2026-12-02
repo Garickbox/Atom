@@ -175,6 +175,10 @@ class MainActivity : AppCompatActivity() {
         onTvSettingsClick = {
             try { com.mesh.core.InAppLogger.user("tap:TV Settings") } catch (_: Exception) {}
             try { startActivity(Intent(this, SettingsActivity::class.java)) } catch (_: Exception) {}
+        },
+        onShowQrTvClick = {
+            try { com.mesh.core.InAppLogger.user("tap:TV QR") } catch (_: Exception) {}
+            try { startActivity(Intent(this, QrShareActivity::class.java)) } catch (_: Exception) {}
         }
     )
 
@@ -426,9 +430,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleTvReceive() {
         try {
+            val turningOn = !WidgetReceiveService.isActive
             WidgetReceiveService.toggle(this)
-            val state = if (WidgetReceiveService.isActive) "ВКЛ" else "ВЫКЛ"
-            Toast.makeText(this, "Приём: $state (10 мин)", Toast.LENGTH_SHORT).show()
+            val state = if (turningOn) "ВКЛ (10 мин)" else "ВЫКЛ"
+            Toast.makeText(this, "Приём: $state", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             InAppLogger.err("MainActivity", "TV toggle receive: ${e.message}")
         }

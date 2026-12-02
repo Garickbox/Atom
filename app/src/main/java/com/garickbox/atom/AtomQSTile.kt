@@ -88,12 +88,19 @@ class AtomQSTile : TileService() {
             ts is TransferState.Failed) {
             InAppLogger.d("AtomQSTile", "click → open app (terminal state)")
             try {
-                val pi = android.app.PendingIntent.getActivity(this, 9002,
-                    Intent(this, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    },
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                startActivityAndCollapse(pi)
+                val openIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    val pi = android.app.PendingIntent.getActivity(
+                        this, 9002, openIntent,
+                        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                    )
+                    startActivityAndCollapse(pi)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startActivityAndCollapse(openIntent)
+                }
             } catch (_: Exception) {}
             return
         }
@@ -127,6 +134,7 @@ class AtomQSTile : TileService() {
             val ts = AtomController.transferState.value
             // B118: icon = var, ставится в каждой ветке
             var resIcon = R.drawable.ic_qs_tile
+            var subText = ""
             when (ts) {
                 is TransferState.Running -> {
                     tile.state = Tile.STATE_ACTIVE
@@ -134,7 +142,7 @@ class AtomQSTile : TileService() {
                         ((ts.bytesSent * 100) / ts.bytesTotal).toInt() else 0
                     tile.label = "Атом · $pct%"
                     val icon = if (ts.isReceiver) "📥" else "📤"
-                    tile.subtitle = "$icon " + ts.peerName.take(10) + " · " + pct + "%"
+                    subText = "$icon " + ts.peerName.take(10) + " · " + pct + "%"
                     resIcon = if (ts.isReceiver) R.drawable.ic_qs_recv else R.drawable.ic_qs_send
                 }
                 is TransferState.Paused -> {
@@ -142,15 +150,13 @@ class AtomQSTile : TileService() {
                     val pct = if (ts.bytesTotal > 0)
                         ((ts.bytesSent * 100) / ts.bytesTotal).toInt() else 0
                     tile.label = "Атом · пауза"
-                    tile.subtitle = "⏸ $pct% · тап продолжить"
-                    // B118fix2: TransferState.Paused не содержит isReceiver — нейтральная иконка
+                    subText = "⏸ $pct% · тап продолжить"
                     resIcon = R.drawable.ic_qs_tile
                 }
                 is TransferState.Success -> {
-                    // B118: Success НЕ идёт в else — иначе «Приём · приложение открыто» после отправки
                     tile.state = Tile.STATE_INACTIVE
                     tile.label = "Атом · готово"
-                    tile.subtitle = "✅ ${
+                    subText = "✅ ${
                         if (ts.fileCount > 0) "${ts.fileCount} файл · ${fmtBytes(ts.bytesTotal)}"
                         else "Отправлено"
                     }"
@@ -159,13 +165,13 @@ class AtomQSTile : TileService() {
                 is TransferState.Failed -> {
                     tile.state = Tile.STATE_INACTIVE
                     tile.label = "Атом · ошибка"
-                    tile.subtitle = "⚠️ ${ts.reason.take(20)}"
+                    subText = "⚠️ ${ts.reason.take(20)}"
                     resIcon = R.drawable.ic_qs_failed
                 }
                 is TransferState.UpdatePending -> {
                     tile.state = Tile.STATE_ACTIVE
                     tile.label = "Атом · обновление"
-                    tile.subtitle = "⬆️ build-${ts.versionCode} · тап установить"
+                    subText = "⬆️ build-${ts.versionCode} · тап установить"
                     resIcon = R.drawable.ic_qs_success
                 }
                 else -> {
@@ -174,23 +180,26 @@ class AtomQSTile : TileService() {
                     val active = fgs || fg
                     tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
                     tile.label = "Атом"
-                    when {
+                    subText = when {
                         fgs -> {
                             val remain = (WidgetReceiveService.activeUntil - System.currentTimeMillis()) / 1000L
-                            tile.subtitle = if (remain > 0)
-                                "Приём · " + (remain / 60) + ":" + "%02d".format(remain % 60)
+                            if (remain > 0) "Приём · " + (remain / 60) + ":" + "%02d".format(remain % 60)
                             else "Приём"
                         }
-                        fg -> tile.subtitle = "Приём · приложение открыто"
-                        else -> tile.subtitle = "📱 NFC/QR · нажми"
+                        fg -> "Приём · приложение открыто"
+                        else -> "📱 NFC/QR · нажми"
                     }
                     resIcon = R.drawable.ic_qs_tile
                 }
             }
-            try {
-                val sub = tile.subtitle
-                tile.stateDescription = if (sub.isNullOrBlank()) "Атом" else sub
-            } catch (_: Exception) {}
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                tile.subtitle = subText
+            } else if (subText.isNotBlank()) {
+                tile.label = "Атом · ${subText.take(18)}"
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                tile.stateDescription = subText.ifBlank { "Атом" }
+            }
             tile.icon = Icon.createWithResource(this, resIcon)
             tile.updateTile()
         } catch (e: Exception) {

@@ -78,6 +78,9 @@ class NfcReaderActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!TvHelper.isTv(this)) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         setContentView(R.layout.activity_nfc_reader)
         statusText = findViewById(R.id.nfcStatus)
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
@@ -95,7 +98,10 @@ class NfcReaderActivity : AppCompatActivity() {
             nfcAdapter?.enableReaderMode(
                 this,
                 { tag -> onTag(tag) },
-                NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+                NfcAdapter.FLAG_READER_NFC_A or
+                    NfcAdapter.FLAG_READER_NFC_B or
+                    NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or
+                    NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
                 opts
             )
         } catch (e: Exception) {
@@ -126,12 +132,12 @@ class NfcReaderActivity : AppCompatActivity() {
     }
 
     private fun processTag(tag: Tag) {
+        val isoDep = IsoDep.get(tag)
+        if (isoDep == null) {
+            runOnUiThread { statusText.text = "Не IsoDep: ${tag.techList.joinToString()}" }
+            return
+        }
         try {
-            val isoDep = IsoDep.get(tag)
-            if (isoDep == null) {
-                runOnUiThread { statusText.text = "Не IsoDep: ${tag.techList.joinToString()}" }
-                return
-            }
             isoDep.connect()
             isoDep.timeout = 5000
             val selectAid = byteArrayOf(
@@ -141,7 +147,6 @@ class NfcReaderActivity : AppCompatActivity() {
             val r1 = isoDep.transceive(selectAid)
             val sw1 = if (r1.size >= 2) String.format("%02X%02X", r1[r1.size - 2], r1[r1.size - 1]) else "short"
             if (sw1 != "9000") {
-                try { isoDep.close() } catch (_: Exception) {}
                 runOnUiThread { statusText.text = "AID: $sw1" }
                 return
             }
@@ -150,13 +155,11 @@ class NfcReaderActivity : AppCompatActivity() {
             isoDep.transceive(byteArrayOf(0x00, 0xA4.toByte(), 0x00, 0x0C, 0x02, 0xE1.toByte(), 0x04))
             val nlenResp = isoDep.transceive(byteArrayOf(0x00, 0xB0.toByte(), 0x00, 0x00, 0x02))
             if (nlenResp.size < 2) {
-                try { isoDep.close() } catch (_: Exception) {}
                 runOnUiThread { statusText.text = "NLEN не прочитан" }
                 return
             }
             val nlen = ((nlenResp[0].toInt() and 0xFF) shl 8) or (nlenResp[1].toInt() and 0xFF)
             if (nlen <= 0 || nlen > 900) {
-                try { isoDep.close() } catch (_: Exception) {}
                 runOnUiThread { statusText.text = "NLEN=$nlen (пусто)" }
                 return
             }
@@ -172,14 +175,12 @@ class NfcReaderActivity : AppCompatActivity() {
                 )
                 val resp = isoDep.transceive(cmd)
                 if (resp.size < chunk + 2 || resp[resp.size - 2] != 0x90.toByte() || resp[resp.size - 1] != 0x00.toByte()) {
-                    try { isoDep.close() } catch (_: Exception) {}
                     runOnUiThread { statusText.text = "read off=$off resp=${resp.size}" }
                     return
                 }
                 System.arraycopy(resp, 0, ndefBuf, off, chunk)
                 off += chunk
             }
-            try { isoDep.close() } catch (_: Exception) {}
 
             val msg = NdefMessage(ndefBuf)
             val uri = msg.records.firstOrNull()?.toUri()
@@ -193,6 +194,8 @@ class NfcReaderActivity : AppCompatActivity() {
         } catch (e: Exception) {
             InAppLogger.nfc("NfcReader:ERR", "processTag: ${e.message}")
             runOnUiThread { statusText.text = "Ошибка: ${e.message}" }
+        } finally {
+            try { isoDep.close() } catch (_: Exception) {}
         }
     }
 

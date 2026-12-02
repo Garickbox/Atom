@@ -125,10 +125,11 @@ class QrShareActivity : AppCompatActivity() {
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             try {
+                val band = if (TvHelper.isTv(this)) WifiP2pConfig.GROUP_OWNER_BAND_AUTO else WifiP2pConfig.GROUP_OWNER_BAND_5GHZ
                 val config = WifiP2pConfig.Builder()
-                    .setGroupOperatingBand(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ)
+                    .setGroupOperatingBand(band)
                     .build()
-                InAppLogger.nfc("QrServer", "B221: createGroup(5GHz config)")
+                InAppLogger.nfc("QrServer", "createGroup(band=$band)")
                 wm.createGroup(channel, config, object : WifiP2pManager.ActionListener {
                     override fun onSuccess() {
                         InAppLogger.nfc("QrServer", "B221: createGroup 5GHz OK")
@@ -337,8 +338,8 @@ class QrShareActivity : AppCompatActivity() {
             val adapter = nfcManager?.defaultAdapter ?: return
             if (!adapter.isEnabled) return
             val ce = android.nfc.cardemulation.CardEmulation.getInstance(adapter)
-            // B187: НЕ снимаем preferred service — HCE работает в фоне (AID F041544F4D уникален)
-            InAppLogger.nfc("NfcHce", "B187: keep preferred service (HCE in background)")
+            val ok = ce.unsetPreferredService(this)
+            InAppLogger.nfc("NfcHce", "unsetPreferredService=$ok")
         } catch (e: Exception) {
             InAppLogger.nfc("NfcHce:ERR", "B157: unsetPreferredService: ${e.message}")
         }

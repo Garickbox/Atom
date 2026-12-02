@@ -625,6 +625,19 @@ class FileSenderService : Service() {
         stopSelf()
     }
 
+    override fun onTimeout(startId: Int) {
+        InAppLogger.err("FileSenderService", "FGS timeout startId=$startId -> stopSelf")
+        keepAliveJob?.cancel()
+        keepAliveJob = null
+        currentJob?.cancel()
+        if (AtomController.transferState.value is TransferState.Running) {
+            AtomController.transferState.value = TransferState.Failed(
+                "timeout", lastPeerName, pausedName ?: "—", "Истекло время работы сервиса"
+            )
+        }
+        stopSelf(startId)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {

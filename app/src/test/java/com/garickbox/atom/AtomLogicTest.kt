@@ -40,6 +40,33 @@ class AtomLogicTest {
     }
 
     @Test
+    fun `NfcHandover NDEF encodes short and long UTF-8 records cleanly`() {
+        val shortHandover = NfcHandover("DIRECT-Атом", "pass+123", "192.168.49.1")
+        val shortNdef = NfcHandover.encodeNdefUriRecord(shortHandover.toUri())
+        assertTrue(shortNdef.isNotEmpty())
+        assertEquals(0xD1.toByte(), shortNdef[0])
+        val decodedShort = NfcHandover.decodeNdefUriRecord(shortNdef)
+        assertNotNull(decodedShort)
+        val parsedShort = NfcHandover.parse(decodedShort!!)
+        assertEquals(shortHandover, parsedShort)
+
+        val longSsid = "DIRECT-" + "Я".repeat(140)
+        val longHandover = NfcHandover(longSsid, "secret-key-42", "192.168.43.1")
+        val longUri = longHandover.toUri()
+        assertTrue(longUri.toByteArray(Charsets.UTF_8).size > 255)
+        val longNdef = NfcHandover.encodeNdefUriRecord(longUri)
+        assertTrue(longNdef.isNotEmpty())
+        assertEquals(0xC1.toByte(), longNdef[0])
+        val decodedLong = NfcHandover.decodeNdefUriRecord(longNdef)
+        assertNotNull(decodedLong)
+        assertEquals(longHandover, NfcHandover.parse(decodedLong!!))
+
+        assertEquals(0, NfcHandover.encodeNdefUriRecord("").size)
+        assertEquals(0, NfcHandover.encodeNdefUriRecord("atom://wfd?" + "a".repeat(900)).size)
+        assertNull(NfcHandover.decodeNdefUriRecord(byteArrayOf(0xD1.toByte(), 0x01)))
+    }
+
+    @Test
     fun `humanDeclineReason maps protocol codes accurately`() {
         assertTrue(SenderHandshake.humanDeclineReason("busy").contains("занят"))
         assertTrue(SenderHandshake.humanDeclineReason("no_space").contains("места"))

@@ -197,6 +197,7 @@ object AtomController {
                         }
                     }
                     try { AtomWidgetCompactProvider.refresh(ctx.applicationContext) } catch (_: Exception) {}
+                    try { AtomWidgetUltraProvider.refresh(ctx.applicationContext) } catch (_: Exception) {}
                     try { AtomQSTile.requestUpdate(ctx.applicationContext) } catch (_: Exception) {}
                 }
             }

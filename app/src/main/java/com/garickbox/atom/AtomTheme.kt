@@ -1,15 +1,28 @@
 package com.garickbox.atom
 
 import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 private val AtomLightColors = lightColorScheme(
     primary = Color(0xFF2563EB),
@@ -77,6 +90,31 @@ fun AtomTheme(
         colorScheme = colorScheme,
         content = content
     )
+}
+
+/**
+ * Видимая D-pad рамка и мягкий масштаб для Android TV без лишних фокус-остановок.
+ */
+@Composable
+fun Modifier.tvFocusable(
+    enabled: Boolean,
+    shape: Shape = RoundedCornerShape(16.dp),
+    focusColor: Color = MaterialTheme.colorScheme.primary
+): Modifier {
+    if (!enabled) return this
+    var focused by remember { mutableStateOf(false) }
+    val animScale by animateFloatAsState(
+        targetValue = if (focused) 1.03f else 1.0f,
+        animationSpec = tween(140),
+        label = "tvFocusScale"
+    )
+    return this
+        .scale(animScale)
+        .onFocusChanged { focused = it.isFocused || it.hasFocus }
+        .then(
+            if (focused) Modifier.border(2.5.dp, focusColor, shape)
+            else Modifier
+        )
 }
 
 /**

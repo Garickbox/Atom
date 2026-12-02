@@ -246,6 +246,12 @@ class FileReceiverService : Service() {
         super.onDestroy()
     }
 
+    override fun onTimeout(startId: Int) {
+        InAppLogger.err("FileReceiverService", "FGS timeout startId=$startId -> cancel & stopSelf")
+        try { FileReceiver.cancelActiveReceive(this) } catch (_: Exception) {}
+        stopSelf(startId)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun formatBytes(b: Long): String {

@@ -110,18 +110,11 @@ class NfcHceService : HostApduService() {
 
     private fun buildNdef() {
         val uri = currentUri
-        if (uri.isBlank()) { ndefMessage = ByteArray(0); return }
-        val ub = uri.toByteArray(Charsets.UTF_8)
-        if (ub.size > 250) { ndefMessage = ByteArray(0); return }
-        val rec = ByteArray(5 + ub.size)
-        rec[0] = 0xD1.toByte()
-        rec[1] = 0x01
-        rec[2] = (1 + ub.size).toByte()
-        rec[3] = 'U'.code.toByte()
-        rec[4] = 0x00
-        System.arraycopy(ub, 0, rec, 5, ub.size)
+        val rec = NfcHandover.encodeNdefUriRecord(uri)
         ndefMessage = rec
-        InAppLogger.nfc("NfcHce", "NDEF uri=$uri len=${rec.size}")
+        if (rec.isNotEmpty()) {
+            InAppLogger.nfc("NfcHce", "NDEF uri=$uri len=${rec.size}")
+        }
     }
 
     override fun onDeactivated(reason: Int) {

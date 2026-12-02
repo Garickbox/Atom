@@ -89,6 +89,9 @@ class QrScanActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!TvHelper.isTv(this)) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         setContentView(R.layout.activity_qr_scan)
         statusText = findViewById(R.id.statusText)
 
@@ -109,7 +112,7 @@ class QrScanActivity : AppCompatActivity() {
             setDesiredBarcodeFormats(ScanOptions.QR_CODE)
             setPrompt("Наведите на QR на другом телефоне")
             setBeepEnabled(false)
-            setOrientationLocked(true)
+            setOrientationLocked(!TvHelper.isTv(this@QrScanActivity))
         }
         scanLauncher.launch(opts)
     }

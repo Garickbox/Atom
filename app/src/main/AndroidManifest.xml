@@ -5,6 +5,7 @@
     <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -12,7 +13,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -56,14 +58,13 @@
         <activity
             android:name=".QrShareActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:label="QR приём" />
 
         <activity
             android:name=".QrScanActivity"
             android:exported="false"
-            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:label="Сканировать QR" />
 
         <activity
@@ -126,6 +127,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.garickbox.atom.WIDGET_REFRESH_COMPACT" />
+                <action android:name="com.garickbox.atom.WIDGET_DISMISS_ERROR" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -138,6 +140,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.garickbox.atom.WIDGET_REFRESH_ULTRA" />
+                <action android:name="com.garickbox.atom.WIDGET_DISMISS_ERROR" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -243,7 +246,6 @@
             android:name=".NfcReaderActivity"
             android:exported="false"
             android:label="NFC отправитель"
-            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize" />
 
     </application>

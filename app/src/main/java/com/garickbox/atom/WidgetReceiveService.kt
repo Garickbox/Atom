@@ -38,14 +38,13 @@ class WidgetReceiveService : Service() {
 
     private var wifiLock: WifiManager.WifiLock? = null
     @Volatile private var autoStopGen: Int = 0  // B74: generation for autoStop threads
-    // B20.3: ticker — виджет/QS Tile раз в секунду пока приём активен
+    // Виджет считает секунды нативно через <Chronometer>; QS Tile обновляем раз в 30с
     private val tickerHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val tickerRunnable = object : Runnable {
         override fun run() {
             if (!isActive) return
-            try { AtomWidgetCompactProvider.refreshNow(this@WidgetReceiveService) } catch (_: Exception) {}
             try { AtomQSTile.requestUpdate(this@WidgetReceiveService) } catch (_: Exception) {}
-            tickerHandler.postDelayed(this, 1000L)
+            tickerHandler.postDelayed(this, 30_000L)
         }
     }
     private var wakeLock: PowerManager.WakeLock? = null
@@ -73,6 +72,7 @@ class WidgetReceiveService : Service() {
                     }
                     InAppLogger.d("WidgetReceive",
                         "already active — stopping (after " + activeFor + "ms)")
+                    try { startForeground(NOTIF_ID, buildNotif()) } catch (_: Exception) {}
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -95,9 +95,10 @@ class WidgetReceiveService : Service() {
                 InAppLogger.d("WidgetReceive", "ON until " + activeUntil)
                 scheduleAutoStop()
                 AtomWidgetCompactProvider.refreshNow(this)
+                AtomWidgetUltraProvider.refreshNow(this)
                 try { AtomQSTile.requestUpdate(this) } catch (_: Exception) {}
                 tickerHandler.removeCallbacks(tickerRunnable)
-                tickerHandler.post(tickerRunnable)
+                tickerHandler.postDelayed(tickerRunnable, 30_000L)
             }
             ACTION_STOP -> {
                 InAppLogger.d("WidgetReceive", "manual stop from notification")
@@ -131,6 +132,7 @@ class WidgetReceiveService : Service() {
                             "autoStop: transfer active (r=$receiving s=$sending), extend 60s")
                         activeUntil = System.currentTimeMillis() + 60_000L
                         try { AtomWidgetCompactProvider.refreshNow(this) } catch (_: Exception) {}
+                        try { AtomWidgetUltraProvider.refreshNow(this) } catch (_: Exception) {}
                         try { AtomQSTile.requestUpdate(this) } catch (_: Exception) {}
                         continue
                     }
@@ -160,7 +162,14 @@ class WidgetReceiveService : Service() {
         PowerLocks.release(wakeLock)
         InAppLogger.d("WidgetReceive", "OFF")
         try { AtomWidgetCompactProvider.refreshNow(this) } catch (_: Exception) {}
+        try { AtomWidgetUltraProvider.refreshNow(this) } catch (_: Exception) {}
+        try { AtomQSTile.requestUpdate(this) } catch (_: Exception) {}
         super.onDestroy()
+    }
+
+    override fun onTimeout(startId: Int) {
+        InAppLogger.d("WidgetReceive", "FGS timeout startId=$startId -> stopSelf")
+        stopSelf(startId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
