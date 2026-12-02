@@ -50,7 +50,7 @@ class AtomLogicTest {
         val parsedShort = NfcHandover.parse(decodedShort!!)
         assertEquals(shortHandover, parsedShort)
 
-        val longSsid = "DIRECT-" + "Я".repeat(140)
+        val longSsid = "DIRECT-" + "Я".repeat(60)
         val longHandover = NfcHandover(longSsid, "secret-key-42", "192.168.43.1")
         val longUri = longHandover.toUri()
         assertTrue(longUri.toByteArray(Charsets.UTF_8).size > 255)
